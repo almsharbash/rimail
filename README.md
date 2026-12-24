@@ -1,7 +1,39 @@
-echo "# rimail" >> README.md
-git init
-git add README.md
-git commit -m "first commit"
-git branch -M main
-git remote add origin https://github.com/almsharbash/rimail.git
-git push -u origin main
+# Rimail — بريد إلكتروني مجاني بالكامل
+
+- `android/` تطبيق أندرويد أصلي (Kotlin + Jetpack Compose) بواجهة شبيهة بتطبيق البريد الشهير.
+- `backend/` الخادم: Cloudflare Worker + قاعدة D1 (مجاني بلا بطاقة).
+- `.github/workflows/build.yml` يبني ملف APK مجاناً على GitHub Actions ويضعه في Releases لتنزّله من هاتفك.
+
+## ما يعمل الآن (المرحلة 1)
+حسابات `اسمك@rimail`، إرسال واستقبال بين مستخدمي Rimail، محادثات مجمّعة، رد/رد للجميع/توجيه، نجمة، أرشفة، مهملات، غير مرغوب فيها، مسودات تُحفظ تلقائياً، بحث، مرفقات حتى 700KB (3 كحد أقصى)، سحب للأرشفة، سحب للتحديث، عرض آخر نسخة محفوظة دون اتصال، إشعارات كل ~15 دقيقة، وضع داكن، واجهة عربية RTL.
+
+## النشر (من الهاتف)
+### 1) الخادم
+1. Cloudflare ← Workers & Pages ← Create ← Create Worker، سمّه `rimail-api` ثم Deploy.
+2. Edit code ← احذف الموجود والصق `backend/rimail-api.js` كاملاً ← Deploy.
+3. Storage & Databases ← D1 ← Create database باسم `rimail-db`.
+4. في الـWorker: Settings ← Bindings ← Add ← D1 database، الاسم **`DB`** بالضبط.
+5. افتح عنوان الـWorker؛ يجب أن يظهر `{"service":"rimail-api",...}`. هذا هو **عنوان الخادم** الذي ستكتبه في التطبيق.
+(اختياري: Settings ← Variables: `MAX_USERS` لتحديد سقف المسجلين، الافتراضي 5000.)
+
+### 2) التطبيق
+1. أنشئ مستودعاً على GitHub باسم `rimail`.
+2. ارفع الملف `rimail-src.zip` كما هو (Add file ← Upload files).
+3. Add file ← Create new file، اسمه `.github/workflows/build.yml` والصق محتوى ملف `build.yml` المرفق، ثم Commit.
+4. تبويب Actions: انتظر نحو 5–8 دقائق حتى يخضرّ البناء.
+5. تبويب Releases ← `Rimail - أحدث نسخة` ← نزّل `Rimail.apk` وثبّته (اسمح بالتثبيت من المتصفح).
+6. افتح التطبيق، اكتب عنوان الخادم، أنشئ حساباً.
+**إن فشل البناء**: افتح السجل الأحمر في Actions وأرسل لي آخر 30 سطراً من خطوة Build debug APK.
+
+## المراسلة مع Gmail وHotmail (المرحلة 2)
+البريد الخارجي يشترط **نطاقاً** (دومين) ومزوّد إرسال. الخيارات الواقعية:
+- **الاستقبال من الخارج:** Cloudflare Email Routing + Email Worker (مجاني) — يحتاج نطاقاً تديره على Cloudflare.
+- **الإرسال إلى الخارج:** خدمة مثل Brevo/Resend (طبقة مجانية بمئات الرسائل يومياً) — تحتاج التحقق من النطاق (SPF/DKIM).
+- أرخص نطاق نحو 1–10 دولارات في السنة؛ لا نطاق مجاني موثوق لبريد حقيقي (الرسائل من نطاقات مجانية تذهب غالباً إلى spam).
+الخادم مصمَّم ليقبل ذلك لاحقاً: غيّر `DOMAIN` وأضف معالج الوارد والصادر. حالياً يرد خطأ واضحاً عند الإرسال لعنوان خارجي.
+
+## ملاحظات أمنية
+- كلمة المرور لا تُرسل للخادم؛ يُرسل مشتقّها (PBKDF2) فقط، ويخزّن الخادم تجزئة إضافية.
+- الرسائل تُخزَّن على D1 بلا تشفير من طرف لطرف (كالبريد التقليدي)؛ مشرف الخادم يستطيع قراءتها تقنياً. لا ترسل أسراراً مثل مفاتيح Nostr الخاصة.
+- مفتاح التوقيع `app/debug.keystore` عام ومعروف؛ يكفي للتجربة وتحديث التطبيق فوق نفسه. لنشر في Google Play تحتاج مفتاحاً خاصاً ورسوم المطوّر (25$ مرة واحدة).
+- الأيقونة مؤقتة؛ استبدل `res/drawable/ic_launcher_foreground.xml` والخلفية لاحقاً.
