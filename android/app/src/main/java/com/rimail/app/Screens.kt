@@ -180,7 +180,7 @@ fun MailScreen(vm: MailVm) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    BackHandler(enabled = !drawer.isOpen && (vm.query.isNotBlank() || vm.folder != "inbox")) { vm.setFolder("inbox") }
+    BackHandler(enabled = !drawer.isOpen && (vm.query.isNotBlank() || vm.folder != "inbox")) { vm.selectFolder("inbox") }
 
     val entries: List<Triple<String, String, ImageVector>> = listOf(
         Triple("inbox", "الوارد", Icons.Outlined.Inbox),
@@ -207,7 +207,7 @@ fun MailScreen(vm: MailVm) {
                         icon = { Icon(icon, null) },
                         badge = { if (n > 0) Text(n.toString(), fontWeight = FontWeight.Bold) },
                         selected = vm.folder == id && vm.query.isBlank(),
-                        onClick = { scope.launch { drawer.close() }; vm.setFolder(id) },
+                        onClick = { scope.launch { drawer.close() }; vm.selectFolder(id) },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                     )
                 }
@@ -291,7 +291,7 @@ fun SearchPill(vm: MailVm, openDrawer: () -> Unit) {
                     }
                 }
             )
-            if (text.isNotEmpty()) IconButton(onClick = { text = ""; if (vm.query.isNotBlank()) vm.setFolder(vm.folder) }) { Icon(Icons.Filled.Close, "مسح") }
+            if (text.isNotEmpty()) IconButton(onClick = { text = ""; if (vm.query.isNotBlank()) vm.selectFolder(vm.folder) }) { Icon(Icons.Filled.Close, "مسح") }
             Box(Modifier.padding(horizontal = 8.dp).clickable { vm.screen = Screen.Settings }) {
                 Avatar(vm.session?.name ?: "?", 36)
             }

@@ -69,7 +69,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     private var loadingMore = false
 
     init {
-        if (session != null) setFolder("inbox")
+        if (session != null) selectFolder("inbox")
     }
 
     private fun domainOf(): String = session?.address?.substringAfter('@', "rimail") ?: "rimail"
@@ -93,7 +93,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 val s = Session(b, r.getString("token"), r.optString("handle"), r.optString("name"), r.optString("address"))
                 store.save(s)
                 session = s
-                setFolder("inbox")
+                selectFolder("inbox")
             } catch (e: ApiException) {
                 authError = e.message
             } catch (e: Exception) {
@@ -136,7 +136,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- القوائم ----------
-    fun setFolder(f: String) {
+    fun selectFolder(f: String) {
         folder = f; query = ""
         items.clear()
         items.addAll(store.loadList(f).distinctBy { it.id })
