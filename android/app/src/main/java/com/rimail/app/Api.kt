@@ -20,8 +20,38 @@ data class MailItem(
     val from: String, val fromName: String, val to: List<String>,
     val subject: String, val snippet: String, val ts: Long,
     val starred: Boolean, val unread: Boolean, val mid: String,
-    val attachments: Int, val count: Int
+    val attachments: Int, val count: Int,
+    val labels: List<Long> = emptyList(), val snooze: Long = 0L
 )
+
+data class Label(val id: Long, val name: String, val color: String, val unread: Int)
+
+data class Vacation(val on: Boolean, val subject: String, val body: String, val until: Long)
+
+data class Profile(
+    val handle: String, val name: String, val address: String, val about: String, val hasAvatar: Boolean,
+    val signature: String, val created: Long, val vacation: Vacation, val used: Long, val quota: Long, val blocked: List<String>
+)
+
+fun JSONArray?.longs(): List<Long> {
+    if (this == null) return emptyList()
+    val out = ArrayList<Long>()
+    for (i in 0 until length()) out.add(optLong(i))
+    return out
+}
+
+fun parseProfile(o: JSONObject): Profile {
+    val v = o.optJSONObject("vacation")
+    val u = o.optJSONObject("usage")
+    return Profile(
+        handle = o.optString("handle"), name = o.optString("name"), address = o.optString("address"),
+        about = o.optString("about"), hasAvatar = o.optBoolean("hasAvatar"), signature = o.optString("signature"),
+        created = o.optLong("created"),
+        vacation = Vacation(v?.optBoolean("on") ?: false, v?.optString("subject") ?: "", v?.optString("body") ?: "", v?.optLong("until") ?: 0L),
+        used = u?.optLong("used") ?: 0L, quota = u?.optLong("quota") ?: 52428800L,
+        blocked = o.optJSONArray("blocked").strings()
+    )
+}
 
 data class Att(val id: Long, val name: String, val mime: String, val size: Long)
 
@@ -46,7 +76,8 @@ fun parseItem(o: JSONObject): MailItem = MailItem(
     from = o.optString("from"), fromName = o.optString("fromName"), to = o.optJSONArray("to").strings(),
     subject = o.optString("subject"), snippet = o.optString("snippet"), ts = o.optLong("ts"),
     starred = o.optBoolean("starred"), unread = o.optBoolean("threadUnread") || o.optBoolean("unread"),
-    mid = o.optString("mid"), attachments = o.optInt("attachments"), count = o.optInt("count", 1)
+    mid = o.optString("mid"), attachments = o.optInt("attachments"), count = o.optInt("count", 1),
+    labels = o.optJSONArray("labels").longs(), snooze = o.optLong("snooze")
 )
 
 fun parseMsg(o: JSONObject): Msg {
@@ -105,6 +136,16 @@ object Api {
                 throw ApiException("لا يوجد اتصال بالإنترنت أو الخادم لا يستجيب", 0)
             }
         }
+
+    /** يجلب بايتات (مثل الصورة الشخصية)؛ يعيد null عند أي فشل */
+    suspend fun getBytes(base: String, token: String, path: String): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(base + path).header("Authorization", "Bearer $token").get().build()
+            client.newCall(req).execute().use { r -> if (!r.isSuccessful) null else r.body?.bytes() }
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     suspend fun download(base: String, token: String, attId: Long): ByteArray = withContext(Dispatchers.IO) {
         try {

@@ -18,6 +18,18 @@ class Store(ctx: Context) {
         get() = p.getLong("lastNotified", 0L)
         set(v) { p.edit().putLong("lastNotified", v).apply() }
 
+    var theme: Int            // 0 النظام، 1 فاتح، 2 داكن
+        get() = p.getInt("theme", 0)
+        set(v) { p.edit().putInt("theme", v).apply() }
+
+    var swipeArchive: Boolean // true: السحب يؤرشف، false: يحذف
+        get() = p.getBoolean("swipeArchive", true)
+        set(v) { p.edit().putBoolean("swipeArchive", v).apply() }
+
+    var notifyOn: Boolean
+        get() = p.getBoolean("notifyOn", true)
+        set(v) { p.edit().putBoolean("notifyOn", v).apply() }
+
     fun session(): Session? {
         val t = p.getString("token", null) ?: return null
         return Session(base, t, p.getString("handle", "") ?: "", p.getString("name", "") ?: "", p.getString("address", "") ?: "")
@@ -35,7 +47,7 @@ class Store(ctx: Context) {
 
     private fun cacheFile(folder: String): File {
         val d = File(ctx.filesDir, "cache"); d.mkdirs()
-        return File(d, "list_" + folder.replace(Regex("[^a-z]"), "_") + ".json")
+        return File(d, "list_" + folder.replace(Regex("[^a-z0-9]"), "_") + ".json")
     }
 
     /** نحفظ آخر قائمة لكل مجلد لعرضها دون اتصال */
@@ -47,6 +59,7 @@ class Store(ctx: Context) {
                 put("to", JSONArray(m.to)); put("subject", m.subject); put("snippet", m.snippet); put("ts", m.ts)
                 put("starred", m.starred); put("unread", m.unread); put("threadUnread", m.unread); put("mid", m.mid)
                 put("attachments", m.attachments); put("count", m.count)
+                put("labels", JSONArray(m.labels)); put("snooze", m.snooze)
             })
             cacheFile(folder).writeText(arr.toString())
         } catch (e: Exception) { }

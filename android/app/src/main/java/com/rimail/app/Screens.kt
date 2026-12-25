@@ -1,6 +1,32 @@
 package com.rimail.app
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -114,6 +140,152 @@ fun Avatar(name: String, size: Int = 40) {
     }
 }
 
+@Composable
+fun UserAvatar(vm: MailVm, handle: String, name: String, size: Int = 40) {
+    val h = handle.substringBefore('@').lowercase()
+    LaunchedEffect(h) { vm.requestAvatar(h) }
+    val bmp = vm.avatars[h]
+    if (bmp != null) Image(bitmap = bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size.dp).clip(CircleShape))
+    else Avatar(name.ifBlank { handle }, size)
+}
+
+val LABEL_COLORS = listOf("#1A73E8", "#D93025", "#188038", "#E37400", "#9334E6", "#007B83", "#C5221F", "#5F6368")
+
+fun labelColor(hex: String): Color = try { Color(android.graphics.Color.parseColor(hex)) } catch (e: Exception) { Color(0xFF1A73E8) }
+
+fun quickTimes(): List<Pair<String, Long>> {
+    fun at(addDays: Int, hour: Int): Long {
+        val c = Calendar.getInstance()
+        c.add(Calendar.DAY_OF_YEAR, addDays)
+        c.set(Calendar.HOUR_OF_DAY, hour); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+        return c.timeInMillis / 1000
+    }
+    val t = System.currentTimeMillis() / 1000
+    val out = ArrayList<Pair<String, Long>>()
+    out.add("بعد ساعة" to t + 3600)
+    if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 18) out.add("هذا المساء (6 م)" to at(0, 18))
+    out.add("غداً صباحاً (8 ص)" to at(1, 8))
+    out.add("بعد أسبوع (8 ص)" to at(7, 8))
+    return out
+}
+
+fun pickDateTime(ctx: Context, onPicked: (Long) -> Unit) {
+    val c = Calendar.getInstance()
+    DatePickerDialog(ctx, { _, y, m, d ->
+        TimePickerDialog(ctx, { _, h, mi ->
+            val t = Calendar.getInstance()
+            t.set(y, m, d, h, mi, 0); t.set(Calendar.MILLISECOND, 0)
+            onPicked(t.timeInMillis / 1000)
+        }, 9, 0, false).show()
+    }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+}
+
+@Composable
+fun TimeChoiceDialog(title: String, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                quickTimes().forEach { (label, ts) ->
+                    Text(label, Modifier.fillMaxWidth().clickable { onPick(ts); onDismiss() }.padding(vertical = 12.dp), fontSize = 16.sp)
+                }
+                Text("اختيار تاريخ ووقت…", Modifier.fillMaxWidth().clickable { onDismiss(); pickDateTime(ctx) { onPick(it) } }.padding(vertical = 12.dp),
+                    fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun LabelEditDialog(initName: String, initColor: String, onSave: (String, String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initName) }
+    var color by remember { mutableStateOf(initColor) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initName.isBlank()) "تصنيف جديد" else "تعديل التصنيف") },
+        text = {
+            Column(verticalArrangement = spacedBy(12.dp)) {
+                OutlinedTextField(name, { name = it.take(30) }, singleLine = true, label = { Text("اسم التصنيف") })
+                Row(horizontalArrangement = spacedBy(8.dp)) {
+                    LABEL_COLORS.forEach { c ->
+                        Box(Modifier.size(30.dp).clip(CircleShape).background(labelColor(c)).clickable { color = c }, contentAlignment = Alignment.Center) {
+                            if (c == color) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (name.isNotBlank()) { onSave(name.trim(), color); onDismiss() } }) { Text("حفظ") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun ApplyLabelsDialog(vm: MailVm, threads: List<String>, initial: Set<Long>, onDismiss: () -> Unit) {
+    var checked by remember { mutableStateOf(initial) }
+    var creating by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تصنيف المحادثة") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (vm.labels.isEmpty()) Text("لا توجد تصنيفات بعد. أنشئ أول تصنيف.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                vm.labels.forEach { l ->
+                    Row(Modifier.fillMaxWidth().clickable { checked = if (l.id in checked) checked - l.id else checked + l.id }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = l.id in checked, onCheckedChange = { on -> checked = if (on) checked + l.id else checked - l.id })
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(labelColor(l.color)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(l.name)
+                    }
+                }
+                TextButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("تصنيف جديد") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val add = (checked - initial).toList()
+                val rem = (initial - checked).toList()
+                vm.applyLabels(threads, add, rem)
+                onDismiss()
+            }) { Text("تطبيق") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+    if (creating) LabelEditDialog("", LABEL_COLORS[0], { n, c -> vm.saveLabel(null, n, c) { id -> checked = checked + id } }, { creating = false })
+}
+
+@Composable
+fun ManageLabelsDialog(vm: MailVm, onDismiss: () -> Unit) {
+    var editing by remember { mutableStateOf<Label?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إدارة التصنيفات") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (vm.labels.isEmpty()) Text("لا توجد تصنيفات.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                vm.labels.forEach { l ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(labelColor(l.color)))
+                        Spacer(Modifier.width(10.dp))
+                        Text(l.name, Modifier.weight(1f))
+                        IconButton(onClick = { editing = l }) { Icon(Icons.Filled.Edit, "تعديل") }
+                        IconButton(onClick = { vm.deleteLabel(l.id) }) { Icon(Icons.Outlined.Delete, "حذف") }
+                    }
+                }
+                TextButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("تصنيف جديد") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("تم") } }
+    )
+    editing?.let { l -> LabelEditDialog(l.name, l.color, { n, c -> vm.saveLabel(l.id, n, c) }, { editing = null }) }
+    if (creating) LabelEditDialog("", LABEL_COLORS[0], { n, c -> vm.saveLabel(null, n, c) }, { creating = false })
+}
+
 fun fmtTime(ts: Long): String {
     val d = Date(ts * 1000)
     val now = Calendar.getInstance()
@@ -130,7 +302,8 @@ fun fmtSize(n: Long): String = if (n < 1024) "$n B" else if (n < 1024 * 1024) "$
 
 private val FOLDER_TITLES = mapOf(
     "inbox" to "الوارد", "starred" to "المميّزة بنجمة", "sent" to "المرسَل", "drafts" to "المسودّات",
-    "all" to "كل البريد", "spam" to "غير المرغوب فيها", "trash" to "المهملات", "archive" to "الأرشيف"
+    "all" to "كل البريد", "spam" to "غير المرغوب فيها", "trash" to "المهملات", "archive" to "الأرشيف",
+    "snoozed" to "المؤجّلة", "scheduled" to "المجدولة"
 )
 
 // ---------- الدخول ----------
@@ -179,13 +352,20 @@ fun AuthScreen(vm: MailVm) {
 fun MailScreen(vm: MailVm) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var showLabelDialog by remember { mutableStateOf(false) }
+    var showSnooze by remember { mutableStateOf(false) }
+    var showManage by remember { mutableStateOf(false) }
+    val selecting = vm.selected.isNotEmpty()
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    BackHandler(enabled = !drawer.isOpen && (vm.query.isNotBlank() || vm.folder != "inbox")) { vm.selectFolder("inbox") }
+    BackHandler(enabled = selecting) { vm.clearSelection() }
+    BackHandler(enabled = !drawer.isOpen && !selecting && (vm.query.isNotBlank() || vm.folder != "inbox")) { vm.selectFolder("inbox") }
 
     val entries: List<Triple<String, String, ImageVector>> = listOf(
         Triple("inbox", "الوارد", Icons.Outlined.Inbox),
         Triple("starred", "المميّزة بنجمة", Icons.Outlined.StarBorder),
+        Triple("snoozed", "المؤجّلة", Icons.Outlined.Snooze),
         Triple("sent", "المرسَل", Icons.AutoMirrored.Filled.Send),
+        Triple("scheduled", "المجدولة", Icons.Outlined.Schedule),
         Triple("drafts", "المسودّات", Icons.Outlined.Drafts),
         Triple("all", "كل البريد", Icons.Outlined.AllInbox),
         Triple("spam", "غير المرغوب فيها", Icons.Outlined.Report),
@@ -196,34 +376,54 @@ fun MailScreen(vm: MailVm) {
         drawerState = drawer,
         drawerContent = {
             ModalDrawerSheet {
-                Text("Rimail", color = MaterialTheme.colorScheme.primary, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(28.dp, 24.dp, 16.dp, 12.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
-                entries.forEach { (id, label, icon) ->
-                    val n = vm.unread[id] ?: 0
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Rimail", color = MaterialTheme.colorScheme.primary, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(28.dp, 24.dp, 16.dp, 12.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(8.dp))
+                    entries.forEach { (id, label, icon) ->
+                        val n = if (id == "drafts" || id == "scheduled" || id == "snoozed") (vm.totals[id] ?: 0) else (vm.unread[id] ?: 0)
+                        NavigationDrawerItem(
+                            label = { Text(label) },
+                            icon = { Icon(icon, null) },
+                            badge = { if (n > 0) Text(n.toString(), fontWeight = FontWeight.Bold) },
+                            selected = vm.folder == id && vm.query.isBlank(),
+                            onClick = { scope.launch { drawer.close() }; vm.selectFolder(id) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Text("التصنيفات", Modifier.padding(28.dp, 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    vm.labels.forEach { l ->
+                        NavigationDrawerItem(
+                            label = { Text(l.name) },
+                            icon = { Icon(Icons.Outlined.LocalOffer, null, tint = labelColor(l.color)) },
+                            badge = { if (l.unread > 0) Text(l.unread.toString(), fontWeight = FontWeight.Bold) },
+                            selected = vm.folder == "label:" + l.id && vm.query.isBlank(),
+                            onClick = { scope.launch { drawer.close() }; vm.selectFolder("label:" + l.id) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                        )
+                    }
                     NavigationDrawerItem(
-                        label = { Text(label) },
-                        icon = { Icon(icon, null) },
-                        badge = { if (n > 0) Text(n.toString(), fontWeight = FontWeight.Bold) },
-                        selected = vm.folder == id && vm.query.isBlank(),
-                        onClick = { scope.launch { drawer.close() }; vm.selectFolder(id) },
+                        label = { Text("إنشاء / إدارة التصنيفات") }, icon = { Icon(Icons.Filled.Add, null) },
+                        selected = false, onClick = { scope.launch { drawer.close() }; showManage = true },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                     )
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    NavigationDrawerItem(
+                        label = { Text("الإعدادات") }, icon = { Icon(Icons.Outlined.Settings, null) },
+                        selected = false, onClick = { scope.launch { drawer.close() }; vm.screen = Screen.Settings },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    Spacer(Modifier.height(16.dp))
                 }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                NavigationDrawerItem(
-                    label = { Text("الإعدادات") }, icon = { Icon(Icons.Outlined.Settings, null) },
-                    selected = false, onClick = { scope.launch { drawer.close() }; vm.screen = Screen.Settings },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                )
             }
         }
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {
-                ExtendedFloatingActionButton(
+                if (!selecting) ExtendedFloatingActionButton(
                     onClick = { vm.newCompose() },
                     icon = { Icon(Icons.Filled.Edit, null) },
                     text = { Text("إنشاء") }
@@ -231,14 +431,16 @@ fun MailScreen(vm: MailVm) {
             }
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
-                SearchPill(vm) { scope.launch { drawer.open() } }
+                if (selecting) SelectionBar(vm, onLabel = { showLabelDialog = true }, onSnooze = { showSnooze = true })
+                else SearchPill(vm) { scope.launch { drawer.open() } }
                 if (vm.offline) {
                     Text("لا يوجد اتصال بالإنترنت — تُعرض آخر نسخة محفوظة",
                         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(8.dp),
                         textAlign = TextAlign.Center, fontSize = 13.sp)
                 }
-                Text(if (vm.query.isNotBlank()) "نتائج البحث" else (FOLDER_TITLES[vm.folder] ?: ""),
-                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp, 6.dp))
+                if (!selecting) SearchChips(vm)
+                val title = if (vm.query.isNotBlank()) "نتائج البحث" else (FOLDER_TITLES[vm.folder] ?: vm.labelTitle(vm.folder) ?: "")
+                Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp, 6.dp))
                 PullToRefreshBox(isRefreshing = vm.refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                     if (vm.items.isEmpty() && !vm.refreshing) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -248,13 +450,14 @@ fun MailScreen(vm: MailVm) {
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(vm.items, key = { it.id }) { item ->
                             val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-                                if (v == SwipeToDismissBoxValue.Settled) false else { vm.swipe(item); true }
+                                if (v == SwipeToDismissBoxValue.Settled || vm.selected.isNotEmpty()) false else { vm.swipe(item); true }
                             })
                             SwipeToDismissBox(state = state, backgroundContent = {
-                                val danger = vm.folder != "inbox" && vm.folder != "trash"
+                                val archiveLike = vm.folder == "inbox" && vm.swipeArchive
+                                val danger = !(archiveLike || vm.folder == "trash" || vm.folder == "snoozed")
                                 Box(Modifier.fillMaxSize().background(if (danger) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 24.dp),
                                     contentAlignment = Alignment.CenterStart) {
-                                    Icon(if (vm.folder == "inbox") Icons.Outlined.Archive else if (vm.folder == "trash") Icons.Outlined.Inbox else Icons.Outlined.Delete, null)
+                                    Icon(if (archiveLike) Icons.Outlined.Archive else if (vm.folder == "trash" || vm.folder == "snoozed") Icons.Outlined.Inbox else Icons.Outlined.Delete, null)
                                 }
                             }) {
                                 MailRow(item, vm)
@@ -264,6 +467,52 @@ fun MailScreen(vm: MailVm) {
                     }
                 }
             }
+        }
+    }
+    if (showLabelDialog) {
+        val sel = vm.selectedItems()
+        val initial = if (sel.isEmpty()) emptySet() else sel.map { it.labels.toSet() }.reduce { a, b -> a.intersect(b) }
+        ApplyLabelsDialog(vm, vm.selected.toList(), initial) { showLabelDialog = false }
+    }
+    if (showSnooze) TimeChoiceDialog("تأجيل حتى…", { showSnooze = false }) { ts -> vm.snooze(vm.selected.toList(), ts) }
+    if (showManage) ManageLabelsDialog(vm) { showManage = false }
+}
+
+@Composable
+fun SelectionBar(vm: MailVm, onLabel: () -> Unit, onSnooze: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val sel = vm.selectedItems()
+    val anyUnread = sel.any { it.unread }
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.clearSelection() }) { Icon(Icons.Filled.Close, "إلغاء التحديد") }
+            Text(vm.selected.size.toString(), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (vm.folder != "archive" && vm.folder != "trash") IconButton(onClick = { vm.bulk("archive") }) { Icon(Icons.Outlined.Archive, "أرشفة") }
+            IconButton(onClick = { vm.bulk(if (vm.folder == "trash" || vm.folder == "spam" || vm.folder == "drafts" || vm.folder == "scheduled") "delete" else "trash") }) { Icon(Icons.Outlined.Delete, "حذف") }
+            IconButton(onClick = { vm.bulk(if (anyUnread) "read" else "unread") }) {
+                Icon(if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, "قراءة")
+            }
+            IconButton(onClick = onLabel) { Icon(Icons.Outlined.LocalOffer, "تصنيف") }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("تأجيل") }, onClick = { menu = false; onSnooze() })
+                    DropdownMenuItem(text = { Text("إضافة نجمة") }, onClick = { menu = false; vm.bulk("star") })
+                    DropdownMenuItem(text = { Text("إزالة النجمة") }, onClick = { menu = false; vm.bulk("unstar") })
+                    if (vm.folder != "spam") DropdownMenuItem(text = { Text("إبلاغ عن رسائل مزعجة") }, onClick = { menu = false; vm.bulk("spam") })
+                    if (vm.folder == "trash" || vm.folder == "spam" || vm.folder == "archive") DropdownMenuItem(text = { Text("نقل إلى الوارد") }, onClick = { menu = false; vm.bulk("inbox") })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchChips(vm: MailVm) {
+    val chips = listOf("غير مقروءة" to "is:unread", "بنجمة" to "is:starred", "مع مرفق" to "has:attachment", "في كل البريد" to "in:all")
+    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = spacedBy(8.dp)) {
+        items(chips) { (label, q) ->
+            AssistChip(onClick = { vm.search(q) }, label = { Text(label, fontSize = 13.sp) })
         }
     }
 }
@@ -286,35 +535,49 @@ fun SearchPill(vm: MailVm, openDrawer: () -> Unit) {
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) Text("البحث في البريد", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+                        if (text.isEmpty()) Text("البحث في البريد  (from: to: subject: has:attachment …)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 1)
                         inner()
                     }
                 }
             )
             if (text.isNotEmpty()) IconButton(onClick = { text = ""; if (vm.query.isNotBlank()) vm.selectFolder(vm.folder) }) { Icon(Icons.Filled.Close, "مسح") }
             Box(Modifier.padding(horizontal = 8.dp).clickable { vm.screen = Screen.Settings }) {
-                Avatar(vm.session?.name ?: "?", 36)
+                UserAvatar(vm, vm.session?.handle ?: "", vm.session?.name ?: "?", 36)
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MailRow(m: MailItem, vm: MailVm) {
     val bold = if (m.unread) FontWeight.Bold else FontWeight.Normal
+    val isSel = m.thread in vm.selected
     val who = when (vm.folder) {
-        "sent" -> "إلى: " + (m.to.firstOrNull()?.substringBefore('@') ?: "")
+        "sent", "scheduled" -> "إلى: " + (m.to.firstOrNull()?.substringBefore('@') ?: "")
         "drafts" -> "مسودة"
         else -> if (m.fromName.isNotBlank()) m.fromName else m.from
     }
+    val bg = if (isSel) MaterialTheme.colorScheme.secondaryContainer else if (m.unread) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background
     Row(
-        Modifier.fillMaxWidth()
-            .background(if (m.unread) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
-            .clickable { if (vm.folder == "drafts") vm.editDraft(m) else vm.openThread(m) }
+        Modifier.fillMaxWidth().background(bg)
+            .combinedClickable(
+                onClick = {
+                    if (vm.selected.isNotEmpty()) vm.toggleSelect(m)
+                    else if (vm.folder == "drafts") vm.editDraft(m) else vm.openThread(m)
+                },
+                onLongClick = { vm.toggleSelect(m) }
+            )
             .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Avatar(if (m.fromName.isNotBlank()) m.fromName else m.from)
+        if (isSel) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary)
+            }
+        } else {
+            Box(Modifier.clickable { vm.toggleSelect(m) }) { UserAvatar(vm, m.from, if (m.fromName.isNotBlank()) m.fromName else m.from) }
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -330,6 +593,13 @@ fun MailRow(m: MailItem, vm: MailVm) {
                         tint = if (m.starred) Color(0xFFF4B400) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (m.snooze > 0) Text("مؤجّلة حتى " + fmtTime(m.snooze), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            if (m.labels.isNotEmpty()) Row(horizontalArrangement = spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                m.labels.mapNotNull { id -> vm.labels.firstOrNull { l -> l.id == id } }.take(3).forEach { l ->
+                    Text(l.name, color = Color.White, fontSize = 11.sp, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(labelColor(l.color)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
         }
     }
 }
@@ -339,8 +609,14 @@ fun MailRow(m: MailItem, vm: MailVm) {
 @Composable
 fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
     val msgs = vm.thread
+    val tid = (vm.screen as? Screen.ThreadView)?.tid ?: ""
     val title = (vm.screen as? Screen.ThreadView)?.subject ?: ""
     val starred = msgs.isNotEmpty() && msgs.all { it.starred }
+    val me = vm.session?.handle ?: ""
+    var menu by remember { mutableStateOf(false) }
+    var showLabels by remember { mutableStateOf(false) }
+    var showSnooze by remember { mutableStateOf(false) }
+    val scheduled = msgs.isNotEmpty() && msgs.all { it.folder == "scheduled" }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -350,8 +626,18 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                 actions = {
                     IconButton(onClick = { vm.threadAct("archive") }) { Icon(Icons.Outlined.Archive, "أرشفة") }
                     IconButton(onClick = { vm.threadAct("trash") }) { Icon(Icons.Outlined.Delete, "حذف") }
-                    IconButton(onClick = { vm.threadAct("unread") }) { Icon(Icons.Outlined.MailOutline, "غير مقروءة") }
-                    IconButton(onClick = { vm.threadAct("spam") }) { Icon(Icons.Outlined.Report, "غير مرغوب فيها") }
+                    IconButton(onClick = { vm.threadAct("unread") }) { Icon(Icons.Outlined.MarkEmailUnread, "غير مقروءة") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("تأجيل") }, onClick = { menu = false; showSnooze = true })
+                            DropdownMenuItem(text = { Text("تصنيف") }, onClick = { menu = false; showLabels = true })
+                            DropdownMenuItem(text = { Text("إبلاغ عن رسالة مزعجة") }, onClick = { menu = false; vm.threadAct("spam") })
+                            val other = msgs.firstOrNull { it.from != me }
+                            if (other != null) DropdownMenuItem(text = { Text("حظر " + (if (other.fromName.isNotBlank()) other.fromName else other.from)) },
+                                onClick = { menu = false; vm.blockSender(other.from) })
+                        }
+                    }
                 }
             )
         }
@@ -361,11 +647,20 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
         } else {
             LazyColumn(Modifier.padding(pad).fillMaxSize()) {
                 item {
-                    Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 8.dp, 12.dp), verticalAlignment = Alignment.Top) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 8.dp, 4.dp), verticalAlignment = Alignment.Top) {
                         Text((msgs.firstOrNull()?.subject ?: title).ifBlank { "(بدون موضوع)" }, Modifier.weight(1f), fontSize = 22.sp)
                         IconButton(onClick = { vm.threadAct(if (starred) "unstar" else "star") }) {
                             Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, "نجمة",
                                 tint = if (starred) Color(0xFFF4B400) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (scheduled) Text("رسالة مجدولة — ستُرسل " + fmtTime(msgs.first().ts), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp),
+                        color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+                    val ls = vm.threadLabels.mapNotNull { id -> vm.labels.firstOrNull { l -> l.id == id } }
+                    if (ls.isNotEmpty()) Row(Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp), horizontalArrangement = spacedBy(6.dp)) {
+                        ls.forEach { l ->
+                            Text(l.name, color = Color.White, fontSize = 12.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(labelColor(l.color)).padding(horizontal = 8.dp, vertical = 3.dp))
                         }
                     }
                     HorizontalDivider()
@@ -373,7 +668,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                 items(msgs, key = { it.id }) { m ->
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(if (m.fromName.isNotBlank()) m.fromName else m.from)
+                            UserAvatar(vm, m.from, if (m.fromName.isNotBlank()) m.fromName else m.from)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(if (m.fromName.isNotBlank()) m.fromName else m.from, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -394,7 +689,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                 }
                 item {
                     val last = msgs.lastOrNull()
-                    if (last != null) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = spacedBy(8.dp)) {
+                    if (last != null && !scheduled) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.reply(last, false) }, Modifier.weight(1f)) {
                             Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("رد")
                         }
@@ -407,6 +702,8 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
             }
         }
     }
+    if (showLabels) ApplyLabelsDialog(vm, listOf(tid), vm.threadLabels.toSet()) { showLabels = false }
+    if (showSnooze) TimeChoiceDialog("تأجيل حتى…", { showSnooze = false }) { ts -> vm.snoozeOpenThread(ts) }
 }
 
 // ---------- الإنشاء ----------
@@ -414,6 +711,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
 @Composable
 fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
     val d = vm.draft
+    var showSchedule by remember { mutableStateOf(false) }
     val plain = TextFieldDefaults.colors(
         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
@@ -426,10 +724,10 @@ fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
                 navigationIcon = { IconButton(onClick = { vm.closeCompose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } },
                 actions = {
                     IconButton(onClick = onAttach) { Icon(Icons.Filled.AttachFile, "إرفاق") }
-                    IconButton(onClick = { vm.send() }, enabled = !vm.sending) {
-                        if (vm.sending) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.AutoMirrored.Filled.Send, "إرسال", tint = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = { vm.send() }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "إرسال", tint = MaterialTheme.colorScheme.primary)
                     }
+                    IconButton(onClick = { showSchedule = true }) { Icon(Icons.Outlined.Schedule, "جدولة الإرسال") }
                 }
             )
         }
@@ -467,14 +765,40 @@ fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+    if (showSchedule) TimeChoiceDialog("جدولة الإرسال", { showSchedule = false }) { ts -> vm.send(ts) }
 }
 
+
 // ---------- الإعدادات ----------
+@Composable
+fun SectionTitle(t: String) {
+    Text(t, Modifier.padding(top = 8.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+}
+
+@Composable
+fun SettingRow(title: String, sub: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp)
+            if (sub != null) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: MailVm) {
     var confirmDelete by remember { mutableStateOf(false) }
+    var showPw by remember { mutableStateOf(false) }
+    var showVac by remember { mutableStateOf(false) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var showLabels by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
+    val p = vm.profile
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -482,25 +806,81 @@ fun SettingsScreen(vm: MailVm) {
                 navigationIcon = { IconButton(onClick = { vm.screen = Screen.Mail }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } })
         }
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(vm.session?.name ?: "?", 56)
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { vm.screen = Screen.Profile }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                UserAvatar(vm, vm.session?.handle ?: "", vm.session?.name ?: "?", 64)
                 Spacer(Modifier.width(16.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(vm.session?.name ?: "", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(vm.session?.address ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!p?.about.isNullOrBlank()) Text(p?.about ?: "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("تعديل", color = MaterialTheme.colorScheme.primary)
+            }
+            HorizontalDivider()
+
+            SectionTitle("المظهر")
+            Row(horizontalArrangement = spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                listOf(0 to "حسب النظام", 1 to "فاتح", 2 to "داكن").forEach { (m, label) ->
+                    FilterChip(selected = vm.themeMode == m, onClick = { vm.setTheme(m) }, label = { Text(label) })
+                }
+            }
+            SettingRow("إجراء السحب في الوارد", if (vm.swipeArchive) "أرشفة" else "حذف") {
+                Row(horizontalArrangement = spacedBy(8.dp)) {
+                    FilterChip(selected = vm.swipeArchive, onClick = { vm.setSwipe(true) }, label = { Text("أرشفة") })
+                    FilterChip(selected = !vm.swipeArchive, onClick = { vm.setSwipe(false) }, label = { Text("حذف") })
                 }
             }
             HorizontalDivider()
-            Text("الخادم", fontWeight = FontWeight.Bold)
-            Text(vm.session?.base ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            Text("الإشعارات: يفحص التطبيق صندوق الوارد في الخلفية كل 15 دقيقة تقريباً.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("البريد حالياً بين مستخدمي Rimail فقط. المراسلة مع Gmail وHotmail تحتاج نطاقاً خاصاً (انظر README).", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            SectionTitle("البريد")
+            SettingRow("الإشعارات", "فحص الوارد في الخلفية كل 15 دقيقة تقريباً") {
+                Switch(checked = vm.notifyOn, onCheckedChange = { vm.setNotify(it) })
+            }
+            SettingRow("الرد التلقائي (أنا في إجازة)", if (p?.vacation?.on == true) "مفعّل" else "غير مفعّل", onClick = { showVac = true })
+            SettingRow("التصنيفات", "${vm.labels.size} تصنيف", onClick = { showLabels = true })
+            SettingRow("المرسلون المحظورون", "${p?.blocked?.size ?: 0}", onClick = { showBlocked = true })
             HorizontalDivider()
+
+            SectionTitle("التخزين")
+            if (p != null) {
+                val frac = if (p.quota > 0) (p.used.toFloat() / p.quota.toFloat()).coerceIn(0f, 1f) else 0f
+                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                Text("استخدمت ${fmtSize(p.used)} من ${fmtSize(p.quota)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+
+            SectionTitle("الحساب والأمان")
+            SettingRow("تغيير كلمة المرور", "تُنهي الجلسات على الأجهزة الأخرى", onClick = { showPw = true })
+            Text("الخادم: " + (vm.session?.base ?: ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            Text("البريد حالياً بين مستخدمي Rimail فقط. المراسلة مع Gmail وHotmail تحتاج نطاقاً خاصاً (انظر README).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.1.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.2.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    if (showLabels) ManageLabelsDialog(vm) { showLabels = false }
+    if (showVac) VacationDialog(vm) { showVac = false }
+    if (showPw) PasswordDialog(vm) { showPw = false }
+    if (showBlocked) {
+        AlertDialog(
+            onDismissRequest = { showBlocked = false },
+            title = { Text("المرسلون المحظورون") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val list = p?.blocked ?: emptyList()
+                    if (list.isEmpty()) Text("لا أحد محظور.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    list.forEach { h ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(vm.fullAddr(h), Modifier.weight(1f))
+                            TextButton(onClick = { vm.unblock(h) }) { Text("إلغاء الحظر") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBlocked = false }) { Text("تم") } }
+        )
     }
     if (confirmDelete) {
         AlertDialog(
@@ -515,5 +895,106 @@ fun SettingsScreen(vm: MailVm) {
             confirmButton = { TextButton(onClick = { vm.deleteAccount(pw); confirmDelete = false }) { Text("حذف", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("إلغاء") } }
         )
+    }
+}
+
+@Composable
+fun VacationDialog(vm: MailVm, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val cur = vm.profile?.vacation
+    var on by remember { mutableStateOf(cur?.on ?: false) }
+    var subject by remember { mutableStateOf(cur?.subject ?: "") }
+    var body by remember { mutableStateOf(cur?.body ?: "") }
+    var until by remember { mutableStateOf(cur?.until ?: 0L) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("الرد التلقائي") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("تفعيل الرد التلقائي", Modifier.weight(1f))
+                    Switch(checked = on, onCheckedChange = { on = it })
+                }
+                OutlinedTextField(subject, { subject = it.take(200) }, singleLine = true, label = { Text("الموضوع") })
+                OutlinedTextField(body, { body = it.take(1000) }, label = { Text("نص الرد") }, minLines = 3)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (until > 0) "ينتهي " + fmtTime(until) else "بدون تاريخ انتهاء", Modifier.weight(1f), fontSize = 14.sp)
+                    TextButton(onClick = { pickDateTime(ctx) { until = it } }) { Text("تحديد") }
+                    if (until > 0) TextButton(onClick = { until = 0L }) { Text("مسح") }
+                }
+                Text("يُرسل الرد مرة واحدة لكل مرسل كل 4 أيام.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.saveVacation(Vacation(on, subject, body, until)); onDismiss() }) { Text("حفظ") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun PasswordDialog(vm: MailVm, onDismiss: () -> Unit) {
+    var old by remember { mutableStateOf("") }
+    var n1 by remember { mutableStateOf("") }
+    var n2 by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    val pwv = PasswordVisualTransformation()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تغيير كلمة المرور") },
+        text = {
+            Column(verticalArrangement = spacedBy(8.dp)) {
+                OutlinedTextField(old, { old = it }, singleLine = true, visualTransformation = pwv, label = { Text("الحالية") })
+                OutlinedTextField(n1, { n1 = it }, singleLine = true, visualTransformation = pwv, label = { Text("الجديدة (8 أحرف فأكثر)") })
+                OutlinedTextField(n2, { n2 = it }, singleLine = true, visualTransformation = pwv, label = { Text("أعد كتابة الجديدة") })
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (n1 != n2) err = "الكلمتان غير متطابقتين"
+                else if (n1.length < 8) err = "8 أحرف على الأقل"
+                else vm.changePassword(old, n1) { onDismiss() }
+            }) { Text("تغيير") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+// ---------- الملف الشخصي ----------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileScreen(vm: MailVm, onPickAvatar: () -> Unit) {
+    val p = vm.profile
+    var name by remember(p?.name) { mutableStateOf(p?.name ?: vm.session?.name ?: "") }
+    var about by remember(p?.about) { mutableStateOf(p?.about ?: "") }
+    var sig by remember(p?.signature) { mutableStateOf(p?.signature ?: "") }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(title = { Text("الملف الشخصي") },
+                navigationIcon = { IconButton(onClick = { vm.screen = Screen.Settings }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } },
+                actions = { TextButton(onClick = { vm.saveProfile(name, about, sig) }) { Text("حفظ") } })
+        }
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = spacedBy(12.dp)) {
+            Box(Modifier.clickable { onPickAvatar() }) {
+                UserAvatar(vm, vm.session?.handle ?: "", name.ifBlank { vm.session?.name ?: "?" }, 112)
+                Box(Modifier.align(Alignment.BottomEnd).size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.CameraAlt, "تغيير الصورة", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                }
+            }
+            Row(horizontalArrangement = spacedBy(8.dp)) {
+                TextButton(onClick = onPickAvatar) { Text("تغيير الصورة") }
+                if (p?.hasAvatar == true) TextButton(onClick = { vm.removeAvatar() }) { Text("إزالة الصورة", color = MaterialTheme.colorScheme.error) }
+            }
+            Text(vm.session?.address ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (p != null && p.created > 0) Text("عضو منذ " + SimpleDateFormat("d MMMM yyyy", Locale("ar")).format(Date(p.created * 1000)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("الاسم الظاهر") })
+            OutlinedTextField(about, { about = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("نبذة عنك") }, minLines = 2,
+                supportingText = { Text("${about.length}/200") })
+            OutlinedTextField(sig, { sig = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("التوقيع (يُضاف إلى رسائلك)") }, minLines = 3,
+                supportingText = { Text("${sig.length}/500") })
+            Button(onClick = { vm.saveProfile(name, about, sig) }, Modifier.fillMaxWidth().height(48.dp)) { Text("حفظ التغييرات") }
+        }
     }
 }

@@ -1,17 +1,27 @@
 package com.rimail.app
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -24,7 +34,13 @@ sealed class Screen {
     data class ThreadView(val tid: String, val subject: String) : Screen()
     object Compose : Screen()
     object Settings : Screen()
+    object Profile : Screen()
 }
+
+/** عملية يمكن التراجع عنها (تظهر في شريط أسفل الشاشة) */
+class UndoOp(val text: String, val run: () -> Unit)
+
+private val REMOVING = setOf("trash", "archive", "spam", "inbox", "delete")
 
 class Draft {
     var id: Long? = null
@@ -53,6 +69,21 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     var offline by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
     var unread by mutableStateOf<Map<String, Int>>(emptyMap())
+    var totals by mutableStateOf<Map<String, Int>>(emptyMap())
+
+    var profile by mutableStateOf<Profile?>(null)
+    val labels = mutableStateListOf<Label>()
+    val selected = mutableStateListOf<String>()
+    var threadLabels by mutableStateOf<List<Long>>(emptyList())
+    var undo by mutableStateOf<UndoOp?>(null)
+
+    var themeMode by mutableStateOf(store.theme)
+    var swipeArchive by mutableStateOf(store.swipeArchive)
+    var notifyOn by mutableStateOf(store.notifyOn)
+
+    val avatars = mutableStateMapOf<String, ImageBitmap>()
+    private val avatarTried = HashMap<String, Long>()
+    private var sendJob: Job? = null
 
     var thread by mutableStateOf<List<Msg>>(emptyList())
     var threadLoading by mutableStateOf(false)
@@ -69,7 +100,13 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     private var loadingMore = false
 
     init {
-        if (session != null) selectFolder("inbox")
+        if (session != null) bootstrap()
+    }
+
+    private fun bootstrap() {
+        selectFolder("inbox")
+        loadLabels()
+        loadProfile()
     }
 
     private fun domainOf(): String = session?.address?.substringAfter('@', "rimail") ?: "rimail"
@@ -93,7 +130,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 val s = Session(b, r.getString("token"), r.optString("handle"), r.optString("name"), r.optString("address"))
                 store.save(s)
                 session = s
-                selectFolder("inbox")
+                bootstrap()
             } catch (e: ApiException) {
                 authError = e.message
             } catch (e: Exception) {
@@ -116,6 +153,8 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         store.clear()
         session = null
         items.clear()
+        labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear()
+        profile = null
         screen = Screen.Mail
         folder = "inbox"
         query = ""
@@ -137,7 +176,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
 
     // ---------- القوائم ----------
     fun selectFolder(f: String) {
-        folder = f; query = ""
+        folder = f; query = ""; selected.clear()
         items.clear()
         items.addAll(store.loadList(f).distinctBy { it.id })
         screen = Screen.Mail
@@ -222,6 +261,10 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 val m = HashMap<String, Int>()
                 if (u != null) for (k in u.keys()) m[k] = u.optInt(k)
                 unread = m
+                val t = r.optJSONObject("total")
+                val tm = HashMap<String, Int>()
+                if (t != null) for (k in t.keys()) tm[k] = t.optInt(k)
+                totals = tm
             } catch (e: ApiException) { }
         }
     }
@@ -238,6 +281,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 val r = Api.call(s.base, "GET", "/api/thread/" + it.thread, null, s.token)
                 val arr = r.optJSONArray("messages") ?: JSONArray()
                 thread = (0 until arr.length()).map { i -> parseMsg(arr.getJSONObject(i)) }
+                threadLabels = r.optJSONArray("labels").longs()
                 loadCounts()
             } catch (e: ApiException) {
                 message = e.message
@@ -261,31 +305,131 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** إجراء على محادثة كاملة من القائمة */
-    fun modThread(it: MailItem, action: String) {
-        val removing = action in listOf("trash", "archive", "spam", "inbox", "delete")
-        val idx = items.indexOfFirst { x -> x.thread == it.thread }
-        if (idx >= 0) {
-            if (removing) items.removeAt(idx)
-            else when (action) {
-                "star" -> items[idx] = items[idx].copy(starred = true)
-                "unstar" -> items[idx] = items[idx].copy(starred = false)
-                "read" -> items[idx] = items[idx].copy(unread = false)
-                "unread" -> items[idx] = items[idx].copy(unread = true)
+    /** إجراء على محادثات من القائمة (واحدة أو عدّة) مع إمكانية التراجع */
+    private fun applyMod(threads: List<String>, rows: List<MailItem>, action: String) {
+        if (threads.isEmpty()) return
+        val removing = action in REMOVING
+        if (removing) items.removeAll { x -> x.thread in threads }
+        else for (t in threads) {
+            val idx = items.indexOfFirst { x -> x.thread == t }
+            if (idx >= 0) items[idx] = when (action) {
+                "star" -> items[idx].copy(starred = true)
+                "unstar" -> items[idx].copy(starred = false)
+                "read" -> items[idx].copy(unread = false)
+                "unread" -> items[idx].copy(unread = true)
+                else -> items[idx]
             }
         }
-        post("/api/mod", JSONObject().put("threads", JSONArray().put(it.thread)).put("folder", folder).put("action", action)) { loadCounts() }
-        if (removing) message = when (action) { "archive" -> "تمت الأرشفة"; "trash" -> "نُقلت إلى المهملات"; "delete" -> "حُذفت نهائياً"; "spam" -> "نُقلت إلى غير المرغوب"; else -> "نُقلت إلى الوارد" }
+        post("/api/mod", JSONObject().put("threads", JSONArray(threads)).put("folder", folder).put("action", action)) { loadCounts(); loadLabels() }
+        if (!removing) return
+        val text = when (action) {
+            "archive" -> "تمت الأرشفة"; "trash" -> "نُقلت إلى المهملات"; "delete" -> "حُذفت نهائياً"
+            "spam" -> "نُقلت إلى غير المرغوب فيها"; else -> "نُقلت إلى الوارد"
+        }
+        if (action == "archive" || action == "trash" || action == "spam") {
+            undo = UndoOp(text) {
+                for ((f, grp) in rows.groupBy { x -> x.folder }) {
+                    val dest = if (f in listOf("inbox", "sent", "archive", "spam", "trash", "drafts")) f else "inbox"
+                    post("/api/mod", JSONObject().put("threads", JSONArray(grp.map { x -> x.thread })).put("folder", action)
+                        .put("action", "move").put("to", dest)) { refresh() }
+                }
+            }
+        } else message = text
     }
+
+    fun modThread(it: MailItem, action: String) = applyMod(listOf(it.thread), listOf(it), action)
 
     fun swipe(it: MailItem) {
         when (folder) {
-            "inbox" -> modThread(it, "archive")
+            "inbox" -> modThread(it, if (swipeArchive) "archive" else "trash")
             "trash" -> modThread(it, "inbox")
-            "drafts", "spam" -> modThread(it, "delete")
+            "snoozed" -> snooze(listOf(it.thread), 0L)
+            "drafts", "spam", "scheduled" -> modThread(it, "delete")
             else -> modThread(it, "trash")
         }
     }
+
+    // ---------- التحديد المتعدد ----------
+    fun toggleSelect(it: MailItem) {
+        if (it.thread in selected) selected.remove(it.thread) else selected.add(it.thread)
+    }
+
+    fun clearSelection() = selected.clear()
+
+    fun bulk(action: String) {
+        val ts = selected.toList()
+        val rows = items.filter { x -> x.thread in ts }
+        selected.clear()
+        applyMod(ts, rows, action)
+    }
+
+    fun selectedItems(): List<MailItem> = items.filter { x -> x.thread in selected }
+
+    // ---------- التأجيل ----------
+    fun snooze(threads: List<String>, until: Long) {
+        if (threads.isEmpty()) return
+        selected.clear()
+        if (folder == "inbox" || folder == "snoozed") items.removeAll { x -> x.thread in threads }
+        post("/api/snooze", JSONObject().put("threads", JSONArray(threads)).put("until", until)) { loadCounts(); refresh() }
+        if (until > 0) {
+            undo = UndoOp("تم التأجيل") { snooze(threads, 0L) }
+        } else message = "أُلغي التأجيل"
+    }
+
+    fun snoozeOpenThread(until: Long) {
+        val t = (screen as? Screen.ThreadView)?.tid ?: return
+        screen = Screen.Mail
+        snooze(listOf(t), until)
+    }
+
+    // ---------- التصنيفات ----------
+    fun loadLabels() {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val r = Api.call(s.base, "GET", "/api/labels", null, s.token)
+                val arr = r.optJSONArray("items") ?: JSONArray()
+                val list = (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    Label(o.optLong("id"), o.optString("name"), o.optString("color", "#1A73E8"), o.optInt("unread"))
+                }
+                labels.clear(); labels.addAll(list)
+            } catch (e: ApiException) { }
+        }
+    }
+
+    fun saveLabel(id: Long?, name: String, color: String, done: (Long) -> Unit = {}) {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val b = JSONObject().put("name", name).put("color", color)
+                if (id != null) b.put("id", id)
+                val r = Api.call(s.base, "POST", "/api/label", b, s.token)
+                loadLabels()
+                done(r.optLong("id"))
+            } catch (e: ApiException) { message = e.message }
+        }
+    }
+
+    fun deleteLabel(id: Long) {
+        if (folder == "label:$id") selectFolder("inbox")
+        post("/api/label/delete", JSONObject().put("id", id)) { loadLabels(); refresh() }
+    }
+
+    fun applyLabels(threads: List<String>, add: List<Long>, remove: List<Long>) {
+        if (threads.isEmpty() || (add.isEmpty() && remove.isEmpty())) return
+        selected.clear()
+        post("/api/label/apply", JSONObject().put("threads", JSONArray(threads)).put("add", JSONArray(add)).put("remove", JSONArray(remove))) {
+            loadLabels(); refresh()
+            if (screen is Screen.ThreadView) {
+                threadLabels = (threadLabels + add).filter { x -> x !in remove }.distinct()
+            }
+        }
+        message = "تم تحديث التصنيفات"
+    }
+
+    fun labelTitle(f: String): String? =
+        if (f.startsWith("label:")) labels.firstOrNull { x -> "label:" + x.id == f }?.name else null
 
     /** إجراء على المحادثة المفتوحة */
     fun threadAct(action: String) {
@@ -312,10 +456,21 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun blockSender(handle: String) {
+        post("/api/block", JSONObject().put("handle", handle)) { loadProfile() }
+        threadAct("spam")
+        message = "تم حظر المرسل"
+    }
+
     fun toggleStar(it: MailItem) = modThread(it, if (it.starred) "unstar" else "star")
 
     // ---------- الإنشاء ----------
-    fun newCompose() { draft = Draft(); suggestions = emptyList(); screen = Screen.Compose }
+    private fun sigText(): String {
+        val sg = profile?.signature ?: ""
+        return if (sg.isBlank()) "" else "\n\n-- \n$sg"
+    }
+
+    fun newCompose() { draft = Draft().also { it.body = sigText() }; suggestions = emptyList(); screen = Screen.Compose }
 
     private fun quoteOf(m: Msg): String {
         val fmt = SimpleDateFormat("d MMM yyyy HH:mm", Locale("ar"))
@@ -335,14 +490,14 @@ class MailVm(app: Application) : AndroidViewModel(app) {
             if (others.isNotEmpty()) { d.cc = others.joinToString(", "); d.showCc = true }
         }
         d.subject = if (m.subject.startsWith("رد:") || m.subject.startsWith("Re:")) m.subject else "رد: " + m.subject
-        d.body = quoteOf(m)
+        d.body = sigText() + quoteOf(m)
         draft = d; suggestions = emptyList(); screen = Screen.Compose
     }
 
     fun forward(m: Msg) {
         val d = Draft()
         d.subject = if (m.subject.startsWith("إعادة توجيه:") || m.subject.startsWith("Fwd:")) m.subject else "إعادة توجيه: " + m.subject
-        d.body = quoteOf(m)
+        d.body = sigText() + quoteOf(m)
         draft = d; suggestions = emptyList(); screen = Screen.Compose
     }
 
@@ -409,25 +564,40 @@ class MailVm(app: Application) : AndroidViewModel(app) {
             .put("replyTo", d.replyTo ?: JSONObject.NULL)
     }
 
-    fun send() {
+    /** إرسال بعد 5 ثوانٍ يمكن التراجع خلالها؛ أو جدولة لوقت لاحق إذا حُدّد sendAt */
+    fun send(sendAt: Long = 0L) {
         val s = session ?: return
         val d = draft
         if (splitAddrs(d.to).isEmpty()) { message = "أضف مستلماً واحداً على الأقل"; return }
-        sending = true
         val body = draftJson(d)
         d.id?.let { body.put("draftId", it) }
-        viewModelScope.launch {
+        if (sendAt > 0) body.put("sendAt", sendAt)
+        screen = Screen.Mail
+        draft = Draft()
+        sending = true
+        lateinit var job: Job
+        job = viewModelScope.launch {
+            delay(5000)
             try {
                 Api.call(s.base, "POST", "/api/send", body, s.token)
-                message = "تم الإرسال"
-                screen = Screen.Mail
-                draft = Draft()
-                if (folder == "sent" || folder == "drafts") refresh() else loadCounts()
+                undo = null
+                message = if (sendAt > 0) "تمت جدولة الرسالة" else "تم الإرسال"
+                if (folder == "sent" || folder == "drafts" || folder == "scheduled") refresh() else loadCounts()
             } catch (e: ApiException) {
+                undo = null
                 message = e.message
+                draft = d
+                screen = Screen.Compose
             } finally {
                 sending = false
             }
+        }
+        sendJob = job
+        undo = UndoOp(if (sendAt > 0) "جارٍ الجدولة…" else "جارٍ الإرسال…") {
+            job.cancel()
+            sending = false
+            draft = d
+            screen = Screen.Compose
         }
     }
 
@@ -447,6 +617,132 @@ class MailVm(app: Application) : AndroidViewModel(app) {
             } catch (e: ApiException) { message = "تعذّر حفظ المسودة" }
         }
         draft = Draft()
+    }
+
+    // ---------- الملف الشخصي ----------
+    fun loadProfile() {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val r = Api.call(s.base, "GET", "/api/profile", null, s.token)
+                applyProfile(r)
+            } catch (e: ApiException) {
+                if (e.code == 401) onError(e)
+            }
+        }
+    }
+
+    private fun applyProfile(r: JSONObject) {
+        val p = parseProfile(r)
+        profile = p
+        val s = session
+        if (s != null && p.name.isNotBlank() && p.name != s.name) {
+            val ns = s.copy(name = p.name)
+            store.save(ns)
+            session = ns
+        }
+    }
+
+    private fun profileCall(body: JSONObject, ok: String, done: () -> Unit = {}) {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val r = Api.call(s.base, "POST", "/api/profile", body, s.token)
+                applyProfile(r)
+                message = ok
+                done()
+            } catch (e: ApiException) { message = e.message }
+        }
+    }
+
+    fun saveProfile(name: String, about: String, signature: String) =
+        profileCall(JSONObject().put("name", name).put("about", about).put("signature", signature), "تم حفظ الملف الشخصي")
+
+    fun saveVacation(v: Vacation) =
+        profileCall(JSONObject().put("vacation", JSONObject().put("on", v.on).put("subject", v.subject).put("body", v.body).put("until", v.until)),
+            if (v.on) "فُعّل الرد التلقائي" else "تم حفظ الرد التلقائي")
+
+    fun unblock(handle: String) {
+        post("/api/block", JSONObject().put("handle", handle).put("on", false)) { loadProfile() }
+    }
+
+    private fun encodeAvatar(uri: Uri): String? {
+        val cr = getApplication<Application>().contentResolver
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        var sample = 1
+        while (opts.outWidth / sample > 1024 || opts.outHeight / sample > 1024) sample *= 2
+        val o2 = BitmapFactory.Options().apply { inSampleSize = sample }
+        val src = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o2) } ?: return null
+        val side = minOf(src.width, src.height)
+        val sq = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        for (px in listOf(256, 192, 128)) {
+            val sc = Bitmap.createScaledBitmap(sq, px, px, true)
+            for (q in listOf(85, 70, 55, 40)) {
+                val bos = ByteArrayOutputStream()
+                sc.compress(Bitmap.CompressFormat.JPEG, q, bos)
+                val b = bos.toByteArray()
+                if (b.size <= 48000) return "data:image/jpeg;base64," + Base64.encodeToString(b, Base64.NO_WRAP)
+            }
+        }
+        return null
+    }
+
+    private fun refreshOwnAvatar() {
+        val h = session?.handle ?: return
+        avatars.remove(h); avatarTried.remove(h)
+        requestAvatar(h)
+    }
+
+    fun setAvatar(uri: Uri) {
+        viewModelScope.launch {
+            val data = try { withContext(Dispatchers.Default) { encodeAvatar(uri) } } catch (e: Exception) { null }
+            if (data == null) { message = "تعذّر استخدام هذه الصورة"; return@launch }
+            profileCall(JSONObject().put("avatar", data), "تم تحديث الصورة") { refreshOwnAvatar() }
+        }
+    }
+
+    fun removeAvatar() {
+        profileCall(JSONObject().put("avatar", ""), "أُزيلت الصورة") { refreshOwnAvatar() }
+    }
+
+    fun requestAvatar(handle: String) {
+        val s = session ?: return
+        val h = handle.substringBefore('@').lowercase()
+        if (h.length < 3 || avatars.containsKey(h)) return
+        val t = avatarTried[h]
+        if (t != null && System.currentTimeMillis() - t < 300_000) return
+        avatarTried[h] = System.currentTimeMillis()
+        viewModelScope.launch {
+            val bytes = Api.getBytes(s.base, s.token, "/api/avatar/$h") ?: return@launch
+            val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } ?: return@launch
+            avatars[h] = bmp.asImageBitmap()
+        }
+    }
+
+    fun changePassword(old: String, next: String, done: () -> Unit) {
+        val s = session ?: return
+        if (next.length < 8) { message = "كلمة المرور الجديدة 8 أحرف على الأقل"; return }
+        viewModelScope.launch {
+            try {
+                val o = Api.authHash(s.handle, old)
+                val n = Api.authHash(s.handle, next)
+                Api.call(s.base, "POST", "/api/password", JSONObject().put("old", o).put("next", n), s.token)
+                message = "تم تغيير كلمة المرور"
+                done()
+            } catch (e: ApiException) { message = e.message }
+        }
+    }
+
+    // ---------- التفضيلات ----------
+    fun setTheme(m: Int) { themeMode = m; store.theme = m }
+    fun setSwipe(archive: Boolean) { swipeArchive = archive; store.swipeArchive = archive }
+    fun setNotify(on: Boolean) { notifyOn = on; store.notifyOn = on }
+
+    fun performUndo() {
+        val u = undo ?: return
+        undo = null
+        u.run()
     }
 
     fun saveAttachment(uri: Uri) {

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -43,7 +45,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         createChannel(this)
         setContent {
-            RimailTheme {
+            RimailTheme(vm.themeMode) {
                 // الواجهة عربية: نفرض اتجاه اليمين لليسار
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Root(vm)
@@ -68,8 +70,18 @@ fun Root(vm: MailVm) {
         if (m != null) { snack.showSnackbar(m); vm.message = null }
     }
 
+    LaunchedEffect(vm.undo) {
+        val u = vm.undo
+        if (u != null) {
+            val r = snack.showSnackbar(u.text, actionLabel = "تراجع", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed && vm.undo === u) vm.performUndo()
+            else if (vm.undo === u) vm.undo = null
+        }
+    }
+
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addAttachment(uri) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) vm.setAvatar(uri) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> if (uri != null) vm.saveAttachment(uri) }
 
     LaunchedEffect(vm.session != null) {
@@ -100,6 +112,10 @@ fun Root(vm: MailVm) {
                     is Screen.Settings -> {
                         BackHandler { vm.screen = Screen.Mail }
                         SettingsScreen(vm)
+                    }
+                    is Screen.Profile -> {
+                        BackHandler { vm.screen = Screen.Settings }
+                        ProfileScreen(vm) { avatarPicker.launch("image/*") }
                     }
                 }
             }

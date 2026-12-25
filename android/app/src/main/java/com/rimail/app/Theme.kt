@@ -28,6 +28,7 @@ private val Dark = darkColorScheme(
 )
 
 @Composable
-fun RimailTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+fun RimailTheme(mode: Int = 0, content: @Composable () -> Unit) {
+    val dark = when (mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
 }

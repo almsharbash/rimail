@@ -28,6 +28,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val store = Store(applicationContext)
         val s = store.session() ?: return Result.success()
+        if (!store.notifyOn) return Result.success()
         try {
             val r = Api.call(s.base, "GET", "/api/list?folder=inbox&limit=15", null, s.token)
             val arr = r.optJSONArray("items") ?: return Result.success()
