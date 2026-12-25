@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-class ApiException(message: String, val code: Int) : Exception(message)
+class ApiException(message: String, val code: Int, val data: JSONObject? = null) : Exception(message)
+
+const val DEFAULT_BASE = "https://rimail-api.non1975-com.workers.dev"
 
 data class MailItem(
     val id: Long, val thread: String, val folder: String,
@@ -34,7 +36,8 @@ data class Vacation(val on: Boolean, val subject: String, val body: String, val 
 
 data class Profile(
     val handle: String, val name: String, val address: String, val about: String, val hasAvatar: Boolean,
-    val signature: String, val created: Long, val vacation: Vacation, val used: Long, val quota: Long, val blocked: List<String>
+    val signature: String, val created: Long, val vacation: Vacation, val used: Long, val quota: Long, val blocked: List<String>,
+    val recovery: String = "", val google: String = ""
 )
 
 fun JSONArray?.longs(): List<Long> {
@@ -53,7 +56,8 @@ fun parseProfile(o: JSONObject): Profile {
         created = o.optLong("created"),
         vacation = Vacation(v?.optBoolean("on") ?: false, v?.optString("subject") ?: "", v?.optString("body") ?: "", v?.optLong("until") ?: 0L),
         used = u?.optLong("used") ?: 0L, quota = u?.optLong("quota") ?: 52428800L,
-        blocked = o.optJSONArray("blocked").strings()
+        blocked = o.optJSONArray("blocked").strings(),
+        recovery = o.optString("recovery"), google = o.optString("google")
     )
 }
 
@@ -129,7 +133,7 @@ object Api {
                 client.newCall(b.build()).execute().use { r ->
                     val text = r.body?.string().orEmpty()
                     val obj = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
-                    if (!r.isSuccessful) throw ApiException(obj.optString("error", "خطأ ${r.code}"), r.code)
+                    if (!r.isSuccessful) throw ApiException(obj.optString("error", "خطأ ${r.code}"), r.code, obj)
                     obj
                 }
             } catch (e: ApiException) {

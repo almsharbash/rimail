@@ -315,46 +315,6 @@ private val FOLDER_TITLES = mapOf(
     "snoozed" to "المؤجّلة", "scheduled" to "المجدولة"
 )
 
-// ---------- الدخول ----------
-@Composable
-fun AuthScreen(vm: MailVm) {
-    var register by remember { mutableStateOf(false) }
-    var base by remember { mutableStateOf(vm.store.base) }
-    var handle by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    Scaffold { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = spacedBy(12.dp)
-        ) {
-            Spacer(Modifier.height(24.dp))
-            Icon(Icons.Outlined.MailOutline, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-            Text("Rimail", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text(if (register) "إنشاء حساب جديد" else "تسجيل الدخول", fontSize = 18.sp)
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(base, { base = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("عنوان الخادم") }, placeholder = { Text("https://….workers.dev") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            if (register) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("الاسم") })
-            OutlinedTextField(handle, { handle = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("اسم المستخدم") }, supportingText = { Text("أحرف إنجليزية صغيرة وأرقام فقط") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-            OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("كلمة المرور (8 أحرف أو أكثر)") }, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            vm.authError?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-            Button(onClick = { vm.auth(register, base, handle, name, pass) }, enabled = !vm.authBusy, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                if (vm.authBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (register) "إنشاء الحساب" else "دخول")
-            }
-            TextButton(onClick = { register = !register; vm.authError = null }) {
-                Text(if (register) "لدي حساب بالفعل" else "إنشاء حساب جديد")
-            }
-        }
-    }
-}
-
 // ---------- القائمة الرئيسية ----------
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -364,6 +324,7 @@ fun MailScreen(vm: MailVm) {
     var showLabelDialog by remember { mutableStateOf(false) }
     var showSnooze by remember { mutableStateOf(false) }
     var showManage by remember { mutableStateOf(false) }
+    var showEmpty by remember { mutableStateOf(false) }
     val selecting = vm.selected.isNotEmpty()
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(enabled = selecting) { vm.clearSelection() }
@@ -387,7 +348,8 @@ fun MailScreen(vm: MailVm) {
             ModalDrawerSheet {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("Rimail", color = MaterialTheme.colorScheme.primary, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(28.dp, 24.dp, 16.dp, 12.dp))
+                        modifier = Modifier.padding(28.dp, 24.dp, 16.dp, 4.dp))
+                    AccountSwitcher(vm) { scope.launch { drawer.close() } }
                     HorizontalDivider()
                     Spacer(Modifier.height(8.dp))
                     entries.forEach { (id, label, icon) ->
@@ -455,6 +417,12 @@ fun MailScreen(vm: MailVm) {
                 if (!selecting) SearchChips(vm)
                 val title = if (vm.query.isNotBlank()) "نتائج البحث" else (FOLDER_TITLES[vm.folder] ?: vm.labelTitle(vm.folder) ?: "")
                 Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp, 6.dp))
+                if ((vm.folder == "trash" || vm.folder == "spam") && vm.items.isNotEmpty() && vm.query.isBlank()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("تبقى الرسائل هنا حتى تفرّغها يدوياً.", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { showEmpty = true }) { Text(if (vm.folder == "trash") "إفراغ المهملات الآن" else "إفراغ غير المرغوب", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
                 PullToRefreshBox(isRefreshing = vm.refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                     if (vm.items.isEmpty() && !vm.refreshing) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -490,6 +458,13 @@ fun MailScreen(vm: MailVm) {
     }
     if (showSnooze) TimeChoiceDialog("تأجيل حتى…", { showSnooze = false }) { ts -> vm.snooze(vm.selected.toList(), ts) }
     if (showManage) ManageLabelsDialog(vm) { showManage = false }
+    if (showEmpty) AlertDialog(
+        onDismissRequest = { showEmpty = false },
+        title = { Text("إفراغ نهائي؟") },
+        text = { Text("ستُحذف كل الرسائل في هذا المجلد نهائياً ولا يمكن استرجاعها.") },
+        confirmButton = { TextButton(onClick = { showEmpty = false; vm.emptyCurrent() }) { Text("إفراغ", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { showEmpty = false }) { Text("إلغاء") } }
+    )
 }
 
 @Composable
@@ -704,6 +679,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
     var showLabels by remember { mutableStateOf(false) }
     var showSnooze by remember { mutableStateOf(false) }
     val scheduled = msgs.isNotEmpty() && msgs.all { it.folder == "scheduled" }
+    val shareCtx = LocalContext.current
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -719,6 +695,12 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("تأجيل") }, onClick = { menu = false; showSnooze = true })
                             DropdownMenuItem(text = { Text("تصنيف") }, onClick = { menu = false; showLabels = true })
+                            DropdownMenuItem(text = { Text("مشاركة النص") }, onClick = {
+                                menu = false
+                                val txt = msgs.joinToString("\n\n————\n\n") { (if (it.fromName.isNotBlank()) it.fromName else it.from) + " — " + fmtTime(it.ts) + "\n" + it.body }
+                                val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, msgs.firstOrNull()?.subject ?: "").putExtra(Intent.EXTRA_TEXT, txt)
+                                try { shareCtx.startActivity(Intent.createChooser(i, "مشاركة")) } catch (e: Exception) { }
+                            })
                             DropdownMenuItem(text = { Text("كتم المحادثة") }, onClick = { menu = false; vm.muteOpenThread() })
                             DropdownMenuItem(text = { Text("إبلاغ عن رسالة مزعجة") }, onClick = { menu = false; vm.threadAct("spam") })
                             val other = msgs.firstOrNull { it.from != me }
@@ -779,6 +761,11 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                 }
                 item {
                     val last = msgs.lastOrNull()
+                    if (last != null && !scheduled && last.from != me) Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 0.dp), horizontalArrangement = spacedBy(8.dp)) {
+                        listOf("شكراً!", "تمام 👍", "سأرد عليك قريباً").forEach { q ->
+                            AssistChip(onClick = { vm.quickReply(last, q) }, label = { Text(q, fontSize = 13.sp) })
+                        }
+                    }
                     if (last != null && !scheduled) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.reply(last, false) }, Modifier.weight(1f)) {
                             Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("رد")
@@ -803,6 +790,9 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
 fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
     val d = vm.draft
     var showSchedule by remember { mutableStateOf(false) }
+    var cMenu by remember { mutableStateOf(false) }
+    var showTpl by remember { mutableStateOf(false) }
+    var saveTpl by remember { mutableStateOf(false) }
     val plain = TextFieldDefaults.colors(
         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
@@ -819,6 +809,13 @@ fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
                         Icon(Icons.AutoMirrored.Filled.Send, "إرسال", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { showSchedule = true }) { Icon(Icons.Outlined.Schedule, "جدولة الإرسال") }
+                    Box {
+                        IconButton(onClick = { cMenu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                        DropdownMenu(expanded = cMenu, onDismissRequest = { cMenu = false }) {
+                            DropdownMenuItem(text = { Text("إدراج قالب…") }, onClick = { cMenu = false; showTpl = true })
+                            DropdownMenuItem(text = { Text("حفظ النص كقالب") }, onClick = { cMenu = false; saveTpl = true })
+                        }
+                    }
                 }
             )
         }
@@ -857,6 +854,33 @@ fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
         }
     }
     if (showSchedule) TimeChoiceDialog("جدولة الإرسال", { showSchedule = false }) { ts -> vm.send(ts) }
+    if (showTpl) AlertDialog(
+        onDismissRequest = { showTpl = false },
+        title = { Text("القوالب") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (vm.templates.isEmpty()) Text("لا توجد قوالب. اكتب نصاً ثم اختر «حفظ النص كقالب».", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                vm.templates.forEachIndexed { i, t ->
+                    Column(Modifier.fillMaxWidth().clickable { vm.insertTemplate(i); showTpl = false }.padding(vertical = 8.dp)) {
+                        Text(t.first, fontWeight = FontWeight.Bold)
+                        Text(t.second, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showTpl = false }) { Text("إغلاق") } }
+    )
+    if (saveTpl) {
+        var title by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { saveTpl = false },
+            title = { Text("حفظ كقالب") },
+            text = { OutlinedTextField(title, { title = it }, singleLine = true, label = { Text("اسم القالب") }) },
+            confirmButton = { TextButton(onClick = { vm.addTemplate(title, d.body); saveTpl = false }) { Text("حفظ") } },
+            dismissButton = { TextButton(onClick = { saveTpl = false }) { Text("إلغاء") } }
+        )
+    }
 }
 
 
@@ -889,8 +913,12 @@ fun SettingsScreen(vm: MailVm) {
     var showBlocked by remember { mutableStateOf(false) }
     var showLabels by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
+    var showTpls by remember { mutableStateOf(false) }
+    var showPin by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     val p = vm.profile
+    val ctxS = LocalContext.current
+    val scopeS = rememberCoroutineScope()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -929,6 +957,7 @@ fun SettingsScreen(vm: MailVm) {
             SettingRow("الإشعارات", "فحص الوارد في الخلفية كل 15 دقيقة تقريباً") {
                 Switch(checked = vm.notifyOn, onCheckedChange = { vm.setNotify(it) })
             }
+            SettingRow("قوالب الرسائل", "${vm.templates.size} قالب", onClick = { showTpls = true })
             SettingRow("الرد التلقائي (أنا في إجازة)", if (p?.vacation?.on == true) "مفعّل" else "غير مفعّل", onClick = { showVac = true })
             SettingRow("التصنيفات", "${vm.labels.size} تصنيف", onClick = { showLabels = true })
             SettingRow("المرشّحات التلقائية", "${vm.filters.size} مرشّح — تنظيم الرسائل الواردة تلقائياً", onClick = { showFilters = true })
@@ -945,17 +974,29 @@ fun SettingsScreen(vm: MailVm) {
             HorizontalDivider(Modifier.padding(top = 8.dp))
 
             SectionTitle("الحساب والأمان")
+            SettingRow("قفل التطبيق برمز PIN", if (vm.pinOn) "مفعّل — يُطلب الرمز بعد 30 ثانية في الخلفية" else "غير مفعّل", onClick = { showPin = true }) {
+                Switch(checked = vm.pinOn, onCheckedChange = { showPin = true })
+            }
+            SettingRow("حساب Google المرتبط", if (!p?.google.isNullOrBlank()) (p?.google ?: "") + " — اضغط لفك الربط" else "غير مرتبط — اربطه لاستعادة كلمة المرور بسهولة", onClick = {
+                if (!p?.google.isNullOrBlank()) vm.unlinkGoogle()
+                else scopeS.launch {
+                    val (tok, err) = GoogleAuth.idToken(ctxS)
+                    if (tok != null) vm.onGoogleToken(tok, 2) else if (err.isNotEmpty()) vm.message = err
+                }
+            })
             SettingRow("تغيير كلمة المرور", "تُنهي الجلسات على الأجهزة الأخرى", onClick = { showPw = true })
             Text("الخادم: " + (vm.session?.base ?: ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             Text("البريد حالياً بين مستخدمي Rimail فقط. المراسلة مع Gmail وHotmail تحتاج نطاقاً خاصاً (انظر README).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.3.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.5.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }
     if (showFilters) FiltersDialog(vm) { showFilters = false }
+    if (showTpls) TemplatesDialog(vm) { showTpls = false }
+    if (showPin) PinDialog(vm) { showPin = false }
     if (showVac) VacationDialog(vm) { showVac = false }
     if (showPw) PasswordDialog(vm) { showPw = false }
     if (showBlocked) {
@@ -1062,12 +1103,13 @@ fun ProfileScreen(vm: MailVm, onPickAvatar: () -> Unit) {
     var name by remember(p?.name) { mutableStateOf(p?.name ?: vm.session?.name ?: "") }
     var about by remember(p?.about) { mutableStateOf(p?.about ?: "") }
     var sig by remember(p?.signature) { mutableStateOf(p?.signature ?: "") }
+    var rec by remember(p?.recovery) { mutableStateOf(p?.recovery ?: "") }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(title = { Text("الملف الشخصي") },
                 navigationIcon = { IconButton(onClick = { vm.screen = Screen.Settings }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } },
-                actions = { TextButton(onClick = { vm.saveProfile(name, about, sig) }) { Text("حفظ") } })
+                actions = { TextButton(onClick = { vm.saveProfile(name, about, sig, rec) }) { Text("حفظ") } })
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -1087,9 +1129,11 @@ fun ProfileScreen(vm: MailVm, onPickAvatar: () -> Unit) {
             OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("الاسم الظاهر") })
             OutlinedTextField(about, { about = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("نبذة عنك") }, minLines = 2,
                 supportingText = { Text("${about.length}/200") })
+            OutlinedTextField(rec, { rec = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("بريد الاستعادة (اختياري)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             OutlinedTextField(sig, { sig = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("التوقيع (يُضاف إلى رسائلك)") }, minLines = 3,
                 supportingText = { Text("${sig.length}/500") })
-            Button(onClick = { vm.saveProfile(name, about, sig) }, Modifier.fillMaxWidth().height(48.dp)) { Text("حفظ التغييرات") }
+            Button(onClick = { vm.saveProfile(name, about, sig, rec) }, Modifier.fillMaxWidth().height(48.dp)) { Text("حفظ التغييرات") }
         }
     }
 }
@@ -1216,4 +1260,131 @@ fun ContactsScreen(vm: MailVm) {
             dismissButton = { TextButton(onClick = { adding = false }) { Text("إلغاء") } }
         )
     }
+}
+
+
+// ---------- الحسابات ----------
+@Composable
+fun AccountSwitcher(vm: MailVm, closeDrawer: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val cur = vm.session
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            UserAvatar(vm, cur?.handle ?: "", cur?.name ?: "?", 36)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(cur?.name ?: "", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(cur?.address ?: "", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(if (open) "▲" else "▼", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open) {
+            vm.accounts.filter { it.handle != cur?.handle }.forEach { a ->
+                Row(Modifier.fillMaxWidth().clickable { closeDrawer(); vm.switchTo(a) }.padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(a.name.ifBlank { a.handle }, 32)
+                    Spacer(Modifier.width(12.dp))
+                    Column { Text(a.name, maxLines = 1); Text(a.address, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+            Row(Modifier.fillMaxWidth().clickable { closeDrawer(); vm.startAddAccount() }.padding(horizontal = 28.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Add, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Text("إضافة حساب آخر", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+// ---------- القفل ----------
+@Composable
+fun LockScreen(vm: MailVm) {
+    var pin by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf(false) }
+    var confirmForgot by remember { mutableStateOf(false) }
+    Scaffold { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Outlined.MailOutline, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(12.dp))
+            Text("Rimail مقفل", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(pin, { pin = it.filter { c -> c.isDigit() }.take(12); err = false }, singleLine = true, label = { Text("الرمز") },
+                visualTransformation = PasswordVisualTransformation(), isError = err,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (!vm.unlock(pin)) { err = true; pin = "" } }))
+            if (err) Text("الرمز غير صحيح", color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { if (!vm.unlock(pin)) { err = true; pin = "" } }, Modifier.fillMaxWidth().height(48.dp)) { Text("فتح") }
+            TextButton(onClick = { confirmForgot = true }) { Text("نسيت الرمز؟", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (confirmForgot) AlertDialog(
+        onDismissRequest = { confirmForgot = false },
+        title = { Text("نسيت الرمز") },
+        text = { Text("الحل الوحيد هو تسجيل الخروج من كل الحسابات على هذا الجهاز ثم الدخول من جديد. رسائلك محفوظة في الخادم ولن تضيع.") },
+        confirmButton = { TextButton(onClick = { confirmForgot = false; vm.forgotPin() }) { Text("تسجيل الخروج", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmForgot = false }) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun PinDialog(vm: MailVm, onDismiss: () -> Unit) {
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    if (vm.pinOn) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("قفل التطبيق") },
+            text = { Text("هل تريد إلغاء القفل؟") },
+            confirmButton = { TextButton(onClick = { vm.disablePin(); onDismiss() }) { Text("إلغاء القفل", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("إبقاء") } }
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("تفعيل قفل التطبيق") },
+            text = {
+                Column(verticalArrangement = spacedBy(8.dp)) {
+                    Text("اختر رمزاً من 4 أرقام أو أكثر. سيُطلب بعد 30 ثانية من مغادرة التطبيق، وتُخفى معاينته في قائمة التطبيقات الأخيرة.", fontSize = 13.sp)
+                    val kb = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                    OutlinedTextField(p1, { p1 = it.filter { c -> c.isDigit() }.take(12) }, singleLine = true, label = { Text("الرمز") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = kb)
+                    OutlinedTextField(p2, { p2 = it.filter { c -> c.isDigit() }.take(12) }, singleLine = true, label = { Text("أعد كتابة الرمز") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = kb)
+                    err?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (p1.length < 4) err = "4 أرقام على الأقل" else if (p1 != p2) err = "الرمزان غير متطابقين" else { vm.enablePin(p1); onDismiss() }
+                }) { Text("تفعيل") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        )
+    }
+}
+
+// ---------- القوالب ----------
+@Composable
+fun TemplatesDialog(vm: MailVm, onDismiss: () -> Unit) {
+    var t by remember { mutableStateOf("") }
+    var b by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("قوالب الرسائل") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = spacedBy(6.dp)) {
+                vm.templates.forEachIndexed { i, tp ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tp.first, fontWeight = FontWeight.Bold); Text(tp.second, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        IconButton(onClick = { vm.deleteTemplate(i) }) { Icon(Icons.Outlined.Delete, "حذف") }
+                    }
+                }
+                HorizontalDivider()
+                Text("قالب جديد", fontWeight = FontWeight.Bold)
+                OutlinedTextField(t, { t = it.take(40) }, singleLine = true, label = { Text("الاسم") })
+                OutlinedTextField(b, { b = it.take(5000) }, label = { Text("النص") }, minLines = 3)
+                TextButton(onClick = { vm.addTemplate(t, b); if (t.isNotBlank() && b.isNotBlank()) { t = ""; b = "" } }) { Text("إضافة القالب") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("تم") } }
+    )
 }

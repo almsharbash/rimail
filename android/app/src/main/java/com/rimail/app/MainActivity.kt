@@ -3,6 +3,9 @@ package com.rimail.app
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,8 +57,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var stoppedAt = 0L
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAt = System.currentTimeMillis()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 30_000) vm.lockNow()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (vm.pinOn) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (vm.session != null && vm.screen == Screen.Mail) vm.refresh()
     }
 }
@@ -79,6 +95,16 @@ fun Root(vm: MailVm) {
         }
     }
 
+    LaunchedEffect(vm.session?.handle) {
+        if (vm.session != null) {
+            try {
+                if (FirebaseApp.getApps(ctx).isNotEmpty()) FirebaseMessaging.getInstance().token.addOnSuccessListener { t -> vm.onFcmToken(t) }
+            } catch (e: Exception) { }
+        }
+    }
+
+    BackHandler(enabled = vm.addingAccount && vm.session != null) { vm.addingAccount = false }
+
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addAttachment(uri) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) vm.setAvatar(uri) }
@@ -96,8 +122,10 @@ fun Root(vm: MailVm) {
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
-            if (vm.session == null) {
+            if (vm.session == null || vm.addingAccount) {
                 AuthScreen(vm)
+            } else if (vm.locked) {
+                LockScreen(vm)
             } else {
                 when (val s = vm.screen) {
                     is Screen.Mail -> MailScreen(vm)

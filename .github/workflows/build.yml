@@ -27,6 +27,11 @@ jobs:
           echo "Android project: $ROOT"
           ls "$ROOT"
 
+      # إشعارات فورية (اختياري): ضع google-services.json في جذر المستودع
+      - name: Add google-services.json if provided
+        run: |
+          if [ -f google-services.json ]; then cp google-services.json "$ROOT/app/google-services.json"; echo "FCM enabled"; fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

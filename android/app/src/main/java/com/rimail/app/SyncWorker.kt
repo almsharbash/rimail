@@ -26,16 +26,28 @@ fun createChannel(ctx: Context) {
 /** فحص دوري (كل 15 دقيقة، وهو أقل فاصل يسمح به أندرويد) وإشعار عند وصول رسائل جديدة */
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
-        val store = Store(applicationContext)
-        val s = store.session() ?: return Result.success()
-        if (!store.notifyOn) return Result.success()
+        checkNewMail(applicationContext)
+        return Result.success()
+    }
+}
+
+/** يفحص الوارد وينبّه عند وصول رسائل جديدة؛ يُستدعى من الفحص الدوري ومن إشعار FCM */
+suspend fun checkNewMail(appCtx: Context) {
+    val store = Store(appCtx)
+    val s = store.session() ?: return
+    if (!store.notifyOn) return
+    NewMail(appCtx).run(store, s)
+}
+
+class NewMail(private val applicationContext: Context) {
+    suspend fun run(store: Store, s: Session) {
         try {
             val r = Api.call(s.base, "GET", "/api/list?folder=inbox&limit=15", null, s.token)
-            val arr = r.optJSONArray("items") ?: return Result.success()
+            val arr = r.optJSONArray("items") ?: return
             val items = (0 until arr.length()).map { parseItem(arr.getJSONObject(it)) }
             val maxId = items.maxOfOrNull { it.id } ?: 0L
             val last = store.lastNotified
-            if (last == 0L) { store.lastNotified = maxId; return Result.success() }
+            if (last == 0L) { store.lastNotified = maxId; return }
             val fresh = items.filter { it.unread && it.id > last }
             if (fresh.isNotEmpty()) {
                 notifyNew(fresh)
@@ -44,7 +56,6 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         } catch (e: ApiException) {
             // 401: الجلسة انتهت؛ يتولاها التطبيق عند فتحه. لا نفعل شيئاً هنا.
         }
-        return Result.success()
     }
 
     private fun notifyNew(fresh: List<MailItem>) {

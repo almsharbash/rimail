@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.content.Context
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -28,6 +29,8 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+class GoogleSetup(val idToken: String, val email: String, val given: String, val family: String, val suggestions: List<String>)
 
 sealed class Screen {
     object Mail : Screen()
@@ -82,6 +85,11 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     var linkPrompt by mutableStateOf<String?>(null)
     var undo by mutableStateOf<UndoOp?>(null)
 
+    var accounts by mutableStateOf(store.accounts())
+    var addingAccount by mutableStateOf(false)
+    var locked by mutableStateOf(store.hasPin())
+    var pinOn by mutableStateOf(store.hasPin())
+    var templates by mutableStateOf(store.templates())
     var themeMode by mutableStateOf(store.theme)
     var swipeArchive by mutableStateOf(store.swipeArchive)
     var notifyOn by mutableStateOf(store.notifyOn)
@@ -99,12 +107,16 @@ class MailVm(app: Application) : AndroidViewModel(app) {
 
     var authBusy by mutableStateOf(false)
     var authError by mutableStateOf<String?>(null)
+    var authSuggestions by mutableStateOf<List<String>>(emptyList())
+    var serverDomain by mutableStateOf("rimail.app")
+    var googleSetup by mutableStateOf<GoogleSetup?>(null)
 
     var pendingAtt: Att? = null
     private var endReached = false
     private var loadingMore = false
 
     init {
+        loadServerInfo()
         if (session != null) bootstrap()
     }
 
@@ -114,32 +126,47 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         loadProfile()
         loadContacts()
         loadFilters()
+        registerDevice()
     }
 
     private fun domainOf(): String = session?.address?.substringAfter('@', "rimail") ?: "rimail"
     fun fullAddr(handle: String): String = if (handle.contains('@')) handle else "$handle@${domainOf()}"
 
     // ---------- الدخول ----------
-    fun auth(register: Boolean, base: String, handle: String, name: String, password: String) {
-        val b = Api.normalizeBase(base)
-        val h = handle.trim().lowercase().substringBefore('@')
-        if (b.isEmpty()) { authError = "اكتب عنوان الخادم"; return }
-        if (h.length < 3) { authError = "اسم المستخدم 3 أحرف على الأقل"; return }
-        if (register && name.isBlank()) { authError = "اكتب اسمك"; return }
-        if (password.length < 8) { authError = "كلمة المرور 8 أحرف على الأقل"; return }
-        authBusy = true; authError = null
+    private fun authBase(): String = store.base.ifBlank { DEFAULT_BASE }
+
+    fun loadServerInfo() {
         viewModelScope.launch {
             try {
-                val hash = Api.authHash(h, password)
-                val body = JSONObject().put("handle", h).put("auth", hash)
-                if (register) body.put("name", name.trim())
-                val r = Api.call(b, "POST", if (register) "/api/register" else "/api/login", body)
-                val s = Session(b, r.getString("token"), r.optString("handle"), r.optString("name"), r.optString("address"))
-                store.save(s)
-                session = s
-                bootstrap()
+                val r = Api.call(authBase(), "GET", "/", null, null)
+                val d = r.optString("domain", "")
+                if (d.contains('.')) serverDomain = d
+            } catch (e: ApiException) { }
+        }
+    }
+
+    private fun finishAuth(r: JSONObject, base: String) {
+        val s = Session(base, r.getString("token"), r.optString("handle"), r.optString("name"), r.optString("address"))
+        store.save(s)
+        accounts = store.accounts()
+        addingAccount = false
+        googleSetup = null
+        authSuggestions = emptyList()
+        resetUi()
+        session = s
+        bootstrap()
+    }
+
+    private fun cleanId(s: String) = s.trim().lowercase().substringBefore('@')
+
+    private fun runAuth(block: suspend () -> Unit) {
+        authBusy = true; authError = null; authSuggestions = emptyList()
+        viewModelScope.launch {
+            try {
+                block()
             } catch (e: ApiException) {
                 authError = e.message
+                authSuggestions = (e.data?.optJSONArray("suggestions")).strings()
             } catch (e: Exception) {
                 authError = "حدث خطأ غير متوقع"
             } finally {
@@ -148,25 +175,137 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun login(id: String, password: String) {
+        val h = cleanId(id)
+        if (h.length < 3) { authError = "اكتب اسم المستخدم أو بريدك في Rimail"; return }
+        if (password.isEmpty()) { authError = "اكتب كلمة المرور"; return }
+        runAuth {
+            val b = authBase()
+            val r = Api.call(b, "POST", "/api/login", JSONObject().put("handle", h).put("auth", Api.authHash(h, password)))
+            finishAuth(r, b)
+        }
+    }
+
+    fun register(first: String, last: String, handle: String, password: String, confirm: String, recovery: String) {
+        val h = cleanId(handle)
+        if (first.trim().length < 2 || last.trim().length < 2) { authError = "اكتب الاسم الأول واسم العائلة"; return }
+        if (h.length < 3) { authError = "اسم المستخدم 3 أحرف على الأقل"; return }
+        if (password.length < 8) { authError = "كلمة المرور 8 أحرف على الأقل"; return }
+        if (password != confirm) { authError = "كلمتا المرور غير متطابقتين"; return }
+        runAuth {
+            val b = authBase()
+            val body = JSONObject().put("first", first.trim()).put("last", last.trim()).put("handle", h).put("auth", Api.authHash(h, password))
+            if (recovery.isNotBlank()) body.put("recovery", recovery.trim())
+            finishAuth(Api.call(b, "POST", "/api/register", body), b)
+        }
+    }
+
+    /** يُستدعى بعد أن يمنحنا Google رمز هوية: purpose 0 دخول/تسجيل، 2 ربط حساب قائم */
+    fun onGoogleToken(token: String, purpose: Int, newPassword: String = "") {
+        val s = session
+        when (purpose) {
+            0 -> runAuth {
+                val b = authBase()
+                val r = Api.call(b, "POST", "/api/google", JSONObject().put("idToken", token))
+                if (r.optBoolean("needSetup")) {
+                    googleSetup = GoogleSetup(token, r.optString("email"), r.optString("given"), r.optString("family"), r.optJSONArray("suggestions").strings())
+                } else finishAuth(r, b)
+            }
+            2 -> if (s != null) viewModelScope.launch {
+                try {
+                    val r = Api.call(s.base, "POST", "/api/google/link", JSONObject().put("idToken", token), s.token)
+                    message = "رُبط حساب Google: " + r.optString("email")
+                    loadProfile()
+                } catch (e: ApiException) { message = e.message }
+            }
+        }
+    }
+
+    fun googleFinish(handle: String, first: String, last: String) {
+        val g = googleSetup ?: return
+        val h = cleanId(handle)
+        if (h.length < 3) { authError = "اسم المستخدم 3 أحرف على الأقل"; return }
+        runAuth {
+            val b = authBase()
+            val body = JSONObject().put("idToken", g.idToken).put("handle", h).put("first", first.trim()).put("last", last.trim())
+            finishAuth(Api.call(b, "POST", "/api/google", body), b)
+        }
+    }
+
+    /** استعادة كلمة المرور: الاسم المستعمل في التشفير يُشتق من اسم المستخدم، لذا نسأل عنه أولاً */
+    fun googleReset(token: String, handle: String, newPassword: String) {
+        val h = cleanId(handle)
+        runAuth {
+            val b = authBase()
+            val r = Api.call(b, "POST", "/api/google/reset", JSONObject().put("idToken", token).put("handle", h).put("next", Api.authHash(h, newPassword)))
+            finishAuth(r, b)
+        }
+    }
+
+    fun validateReset(handle: String, p1: String, p2: String): Boolean {
+        if (cleanId(handle).length < 3) { authError = "اكتب اسم المستخدم"; return false }
+        if (p1.length < 8) { authError = "كلمة المرور الجديدة 8 أحرف على الأقل"; return false }
+        if (p1 != p2) { authError = "كلمتا المرور غير متطابقتين"; return false }
+        authError = null
+        return true
+    }
+
+    fun unlinkGoogle() {
+        post("/api/google/unlink", JSONObject()) { message = "أُلغي ربط Google"; loadProfile() }
+    }
+
     fun logout() {
         val s = session
-        if (s != null) viewModelScope.launch {
-            try { Api.call(s.base, "POST", "/api/logout", null, s.token) } catch (e: Exception) { }
+        if (s != null) {
+            val tk = store.fcmToken
+            viewModelScope.launch {
+                try {
+                    if (tk.isNotEmpty()) Api.call(s.base, "POST", "/api/device/delete", JSONObject().put("token", tk), s.token)
+                    Api.call(s.base, "POST", "/api/logout", null, s.token)
+                } catch (e: Exception) { }
+            }
         }
         localLogout()
     }
 
-    private fun localLogout() {
-        store.clear()
-        session = null
-        items.clear()
-        labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear(); contacts.clear(); suggested.clear(); filters.clear()
-        profile = null
+    private fun resetUi() {
+        items.clear(); labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear()
+        contacts.clear(); suggested.clear(); filters.clear()
+        profile = null; unread = emptyMap(); totals = emptyMap()
         screen = Screen.Mail
         folder = "inbox"
         query = ""
-        try { WorkManager.getInstance(getApplication<Application>()).cancelUniqueWork("rimail-sync") } catch (e: Exception) { }
     }
+
+    /** يخرج من الحساب الحالي؛ إن بقي حساب آخر على الجهاز ننتقل إليه */
+    private fun localLogout() {
+        val cur = session
+        if (cur != null) store.removeAccount(cur.handle)
+        val rest = store.accounts().filter { it.handle != cur?.handle }
+        accounts = rest
+        resetUi()
+        if (rest.isNotEmpty()) {
+            store.activate(rest.first())
+            session = rest.first()
+            bootstrap()
+        } else {
+            store.clearActive()
+            session = null
+            store.clearPin()
+            locked = false
+            try { WorkManager.getInstance(getApplication<Application>()).cancelUniqueWork("rimail-sync") } catch (e: Exception) { }
+        }
+    }
+
+    fun switchTo(s: Session) {
+        if (s.handle == session?.handle) return
+        store.activate(s)
+        resetUi()
+        session = s
+        bootstrap()
+    }
+
+    fun startAddAccount() { authError = null; addingAccount = true }
 
     fun deleteAccount(password: String) {
         val s = session ?: return
@@ -501,6 +640,11 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         draft = d; suggestions = emptyList(); screen = Screen.Compose
     }
 
+    fun quickReply(m: Msg, text: String) {
+        reply(m, false)
+        draft.body = text + draft.body
+    }
+
     fun forward(m: Msg) {
         val d = Draft()
         d.subject = if (m.subject.startsWith("إعادة توجيه:") || m.subject.startsWith("Fwd:")) m.subject else "إعادة توجيه: " + m.subject
@@ -662,8 +806,8 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveProfile(name: String, about: String, signature: String) =
-        profileCall(JSONObject().put("name", name).put("about", about).put("signature", signature), "تم حفظ الملف الشخصي")
+    fun saveProfile(name: String, about: String, signature: String, recovery: String) =
+        profileCall(JSONObject().put("name", name).put("about", about).put("signature", signature).put("recovery", recovery), "تم حفظ الملف الشخصي")
 
     fun saveVacation(v: Vacation) =
         profileCall(JSONObject().put("vacation", JSONObject().put("on", v.on).put("subject", v.subject).put("body", v.body).put("until", v.until)),
@@ -746,7 +890,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         val r = raw.trim()
         if (r.contains('@') && !r.startsWith("http", ignoreCase = true)) {
             val dom = r.substringAfter('@').lowercase()
-            if (dom == domainOf()) composeTo(r) else message = "الإرسال إلى عناوين خارج Rimail غير مفعّل بعد"
+            if (dom == domainOf() || dom == "rimail") composeTo(r) else message = "الإرسال إلى عناوين خارج Rimail غير مفعّل بعد"
             return
         }
         linkPrompt = if (r.startsWith("www.", ignoreCase = true)) "https://$r" else r
@@ -815,6 +959,73 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     fun deleteFilter(id: Long) {
         post("/api/filter/delete", JSONObject().put("id", id)) { loadFilters() }
     }
+
+    // ---------- الإشعارات الفورية (اختيارية) ----------
+    fun registerDevice() {
+        val s = session ?: return
+        val tk = store.fcmToken
+        if (tk.isEmpty()) return
+        viewModelScope.launch {
+            try { Api.call(s.base, "POST", "/api/device", JSONObject().put("token", tk), s.token) } catch (e: ApiException) { }
+        }
+    }
+
+    fun onFcmToken(tk: String) {
+        if (tk.isEmpty()) return
+        store.fcmToken = tk
+        registerDevice()
+    }
+
+    // ---------- إفراغ المهملات ----------
+    fun emptyCurrent() {
+        val f = folder
+        if (f != "trash" && f != "spam") return
+        items.clear()
+        post("/api/empty", JSONObject().put("folder", f)) { message = "تم الإفراغ"; loadCounts(); refresh() }
+    }
+
+    // ---------- القوالب ----------
+    fun addTemplate(title: String, body: String) {
+        if (title.isBlank() || body.isBlank()) { message = "اكتب عنواناً ونصاً"; return }
+        if (templates.size >= 30) { message = "الحد الأقصى 30 قالباً"; return }
+        templates = templates + (title.trim().take(40) to body.take(5000))
+        store.saveTemplates(templates)
+        message = "حُفظ القالب"
+    }
+
+    fun deleteTemplate(i: Int) {
+        templates = templates.filterIndexed { idx, _ -> idx != i }
+        store.saveTemplates(templates)
+    }
+
+    fun insertTemplate(i: Int) {
+        val t = templates.getOrNull(i) ?: return
+        draft.body = if (draft.body.isBlank()) t.second else draft.body.trimEnd() + "\n\n" + t.second
+    }
+
+    // ---------- قفل التطبيق ----------
+    fun unlock(pin: String): Boolean {
+        val ok = store.checkPin(pin)
+        if (ok) locked = false
+        return ok
+    }
+
+    fun enablePin(pin: String) {
+        if (pin.length < 4) { message = "الرمز 4 أرقام على الأقل"; return }
+        store.setPin(pin); pinOn = true
+        message = "فُعّل قفل التطبيق"
+    }
+
+    fun disablePin() { store.clearPin(); pinOn = false; locked = false; message = "أُلغي قفل التطبيق" }
+
+    fun forgotPin() {
+        for (a in store.accounts()) store.removeAccount(a.handle)
+        store.clearActive(); store.clearPin()
+        accounts = emptyList(); resetUi()
+        session = null; locked = false; pinOn = false
+    }
+
+    fun lockNow() { if (store.hasPin()) locked = true }
 
     // ---------- التفضيلات ----------
     fun setTheme(m: Int) { themeMode = m; store.theme = m }
