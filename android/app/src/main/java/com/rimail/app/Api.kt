@@ -24,6 +24,10 @@ data class MailItem(
     val labels: List<Long> = emptyList(), val snooze: Long = 0L
 )
 
+data class Contact(val handle: String, val name: String, val fav: Boolean, val address: String)
+
+data class Filter(val id: Long, val from: String, val word: String, val action: String, val label: Long)
+
 data class Label(val id: Long, val name: String, val color: String, val unread: Int)
 
 data class Vacation(val on: Boolean, val subject: String, val body: String, val until: Long)

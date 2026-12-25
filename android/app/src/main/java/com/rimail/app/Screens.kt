@@ -1,6 +1,15 @@
 package com.rimail.app
 
 import android.app.DatePickerDialog
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.material.icons.outlined.Person
 import android.app.TimePickerDialog
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -411,6 +420,11 @@ fun MailScreen(vm: MailVm) {
                     )
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     NavigationDrawerItem(
+                        label = { Text("جهات الاتصال") }, icon = { Icon(Icons.Outlined.Person, null) },
+                        selected = false, onClick = { scope.launch { drawer.close() }; vm.screen = Screen.Contacts },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    NavigationDrawerItem(
                         label = { Text("الإعدادات") }, icon = { Icon(Icons.Outlined.Settings, null) },
                         selected = false, onClick = { scope.launch { drawer.close() }; vm.screen = Screen.Settings },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
@@ -604,6 +618,79 @@ fun MailRow(m: MailItem, vm: MailVm) {
     }
 }
 
+// ---------- الروابط ----------
+private val LINK_RE = Regex("(https?://[^\\s<>\"']+|www\\.[^\\s<>\"']+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|[A-Za-z0-9._-]{3,30}@rimail)")
+private const val TRAIL = ".,;:!?)]}،؛؟\"'"
+
+fun linkify(text: String, color: Color): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in LINK_RE.findAll(text)) {
+        var v = m.value
+        while (v.isNotEmpty() && v.last() in TRAIL) v = v.dropLast(1)
+        if (v.length < 4) continue
+        val start = m.range.first
+        append(text.substring(last, start))
+        val from = length
+        append(v)
+        addStyle(SpanStyle(color = color, textDecoration = TextDecoration.Underline), from, length)
+        addStringAnnotation("URL", v, from, length)
+        last = start + v.length
+    }
+    append(text.substring(last))
+}
+
+val SHORTENERS = listOf("bit.ly", "t.co", "tinyurl.com", "goo.gl", "is.gd", "cutt.ly", "ow.ly", "rb.gy", "shorturl.at")
+
+fun linkWarnings(url: String): List<String> {
+    val out = ArrayList<String>()
+    val u = try { Uri.parse(url) } catch (e: Exception) { return listOf("رابط غير صالح") }
+    val host = (u.host ?: "").lowercase()
+    if (u.scheme == "http") out.add("الاتصال غير مشفّر (http)")
+    if (host.startsWith("xn--") || host.contains(".xn--")) out.add("العنوان يحوي أحرفاً دولية قد تُستخدم للتمويه")
+    if (Regex("^[0-9.]+$").matches(host) || host.contains(':')) out.add("العنوان رقمي وليس اسم موقع")
+    if (u.userInfo != null) out.add("يحوي اسماً قبل الموقع — أسلوب تضليل شائع")
+    if (SHORTENERS.any { host == it }) out.add("رابط مختصر: وجهته الحقيقية مخفية")
+    if (host.count { it == '.' } >= 4) out.add("اسم الموقع طويل بشكل مريب")
+    return out
+}
+
+@Composable
+fun LinkDialog(url: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val host = try { Uri.parse(url).host ?: url } catch (e: Exception) { url }
+    val warns = linkWarnings(url)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("فتح الرابط؟") },
+        text = {
+            Column(verticalArrangement = spacedBy(8.dp)) {
+                Text("الموقع: $host", fontWeight = FontWeight.Bold)
+                Text(url, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                warns.forEach { Text("⚠ $it", color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                if (warns.isEmpty()) Text("تأكد أنك تثق بمرسل الرسالة قبل المتابعة.", fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { }
+                onDismiss()
+            }) { Text("فتح") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+fun BodyText(vm: MailVm, text: String) {
+    val primary = MaterialTheme.colorScheme.primary
+    val ann = remember(text, primary) { linkify(text, primary) }
+    ClickableText(
+        text = ann,
+        style = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = MaterialTheme.colorScheme.onSurface),
+        onClick = { off -> ann.getStringAnnotations("URL", off, off).firstOrNull()?.let { vm.openLink(it.item) } }
+    )
+}
+
 // ---------- المحادثة ----------
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -632,8 +719,11 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("تأجيل") }, onClick = { menu = false; showSnooze = true })
                             DropdownMenuItem(text = { Text("تصنيف") }, onClick = { menu = false; showLabels = true })
+                            DropdownMenuItem(text = { Text("كتم المحادثة") }, onClick = { menu = false; vm.muteOpenThread() })
                             DropdownMenuItem(text = { Text("إبلاغ عن رسالة مزعجة") }, onClick = { menu = false; vm.threadAct("spam") })
                             val other = msgs.firstOrNull { it.from != me }
+                            if (other != null && other.from != "rimail" && vm.contacts.none { it.handle == other.from }) DropdownMenuItem(text = { Text("إضافة إلى جهات الاتصال") },
+                                onClick = { menu = false; vm.saveContact(other.from, other.fromName, false, "أُضيف إلى جهات الاتصال") })
                             if (other != null) DropdownMenuItem(text = { Text("حظر " + (if (other.fromName.isNotBlank()) other.fromName else other.from)) },
                                 onClick = { menu = false; vm.blockSender(other.from) })
                         }
@@ -678,7 +768,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                             Text(fmtTime(m.ts), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.height(12.dp))
-                        SelectionContainer { Text(m.body, fontSize = 16.sp, lineHeight = 24.sp) }
+                        BodyText(vm, m.body)
                         m.atts.forEach { a ->
                             Spacer(Modifier.height(8.dp))
                             AssistChip(onClick = { onSaveAtt(a) }, label = { Text(a.name + "  (" + fmtSize(a.size) + ")") },
@@ -702,6 +792,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
             }
         }
     }
+    vm.linkPrompt?.let { u -> LinkDialog(u) { vm.linkPrompt = null } }
     if (showLabels) ApplyLabelsDialog(vm, listOf(tid), vm.threadLabels.toSet()) { showLabels = false }
     if (showSnooze) TimeChoiceDialog("تأجيل حتى…", { showSnooze = false }) { ts -> vm.snoozeOpenThread(ts) }
 }
@@ -797,6 +888,7 @@ fun SettingsScreen(vm: MailVm) {
     var showVac by remember { mutableStateOf(false) }
     var showBlocked by remember { mutableStateOf(false) }
     var showLabels by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     val p = vm.profile
     Scaffold(
@@ -839,6 +931,8 @@ fun SettingsScreen(vm: MailVm) {
             }
             SettingRow("الرد التلقائي (أنا في إجازة)", if (p?.vacation?.on == true) "مفعّل" else "غير مفعّل", onClick = { showVac = true })
             SettingRow("التصنيفات", "${vm.labels.size} تصنيف", onClick = { showLabels = true })
+            SettingRow("المرشّحات التلقائية", "${vm.filters.size} مرشّح — تنظيم الرسائل الواردة تلقائياً", onClick = { showFilters = true })
+            SettingRow("جهات الاتصال", "${vm.contacts.size} جهة", onClick = { vm.screen = Screen.Contacts })
             SettingRow("المرسلون المحظورون", "${p?.blocked?.size ?: 0}", onClick = { showBlocked = true })
             HorizontalDivider()
 
@@ -857,10 +951,11 @@ fun SettingsScreen(vm: MailVm) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.2.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.3.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }
+    if (showFilters) FiltersDialog(vm) { showFilters = false }
     if (showVac) VacationDialog(vm) { showVac = false }
     if (showPw) PasswordDialog(vm) { showPw = false }
     if (showBlocked) {
@@ -996,5 +1091,129 @@ fun ProfileScreen(vm: MailVm, onPickAvatar: () -> Unit) {
                 supportingText = { Text("${sig.length}/500") })
             Button(onClick = { vm.saveProfile(name, about, sig) }, Modifier.fillMaxWidth().height(48.dp)) { Text("حفظ التغييرات") }
         }
+    }
+}
+
+
+// ---------- المرشّحات ----------
+private val FILTER_ACTIONS = listOf("archive" to "أرشفة", "trash" to "حذف", "spam" to "غير مرغوب", "read" to "تعليم كمقروءة", "star" to "نجمة", "label" to "تصنيف")
+
+@Composable
+fun FiltersDialog(vm: MailVm, onDismiss: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("المرشّحات التلقائية") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("تُطبّق على الرسائل الواردة الجديدة فقط.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (vm.filters.isEmpty()) Text("لا توجد مرشّحات.", Modifier.padding(top = 8.dp))
+                vm.filters.forEach { f ->
+                    val cond = listOfNotNull(if (f.from.isNotBlank()) "من ${f.from}" else null, if (f.word.isNotBlank()) "تحوي «${f.word}»" else null).joinToString(" و ")
+                    val act = (FILTER_ACTIONS.firstOrNull { it.first == f.action }?.second ?: f.action) +
+                        (if (f.action == "label") " (" + (vm.labels.firstOrNull { it.id == f.label }?.name ?: "؟") + ")" else "")
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("إذا $cond", fontSize = 14.sp); Text("← $act", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary) }
+                        IconButton(onClick = { vm.deleteFilter(f.id) }) { Icon(Icons.Outlined.Delete, "حذف") }
+                    }
+                    HorizontalDivider()
+                }
+                TextButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("مرشّح جديد") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("تم") } }
+    )
+    if (adding) {
+        var from by remember { mutableStateOf("") }
+        var word by remember { mutableStateOf("") }
+        var action by remember { mutableStateOf("archive") }
+        var label by remember { mutableStateOf(0L) }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("مرشّح جديد") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = spacedBy(8.dp)) {
+                    OutlinedTextField(from, { from = it }, singleLine = true, label = { Text("من مرسل (اختياري)") }, placeholder = { Text("username") })
+                    OutlinedTextField(word, { word = it }, singleLine = true, label = { Text("تحوي كلمة (اختياري)") })
+                    Text("الإجراء", fontWeight = FontWeight.Bold)
+                    FILTER_ACTIONS.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = spacedBy(6.dp)) {
+                            row.forEach { (k, t) -> FilterChip(selected = action == k, onClick = { action = k }, label = { Text(t, fontSize = 12.sp) }) }
+                        }
+                    }
+                    if (action == "label") {
+                        if (vm.labels.isEmpty()) Text("أنشئ تصنيفاً أولاً من القائمة الجانبية.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        vm.labels.forEach { l ->
+                            Row(Modifier.fillMaxWidth().clickable { label = l.id }, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = label == l.id, onCheckedChange = { label = l.id })
+                                Text(l.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.addFilter(from.trim(), word.trim(), action, label); adding = false }) { Text("إضافة") } },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text("إلغاء") } }
+        )
+    }
+}
+
+// ---------- جهات الاتصال ----------
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContactsScreen(vm: MailVm) {
+    var adding by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.loadContacts() }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(title = { Text("جهات الاتصال") },
+                navigationIcon = { IconButton(onClick = { vm.screen = Screen.Mail }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } },
+                actions = { IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "إضافة") } })
+        }
+    ) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            if (vm.contacts.isEmpty() && vm.suggested.isEmpty()) item {
+                Text("لا توجد جهات اتصال بعد. اضغط + لإضافة شخص.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(vm.contacts, key = { "c" + it.handle }) { c ->
+                Row(Modifier.fillMaxWidth().clickable { vm.composeTo(c.address) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    UserAvatar(vm, c.handle, c.name)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) { Text(c.name, fontWeight = FontWeight.Bold); Text(c.address, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    IconButton(onClick = { vm.saveContact(c.handle, c.name, !c.fav) }) {
+                        Icon(if (c.fav) Icons.Filled.Star else Icons.Outlined.StarBorder, "مفضّل", tint = if (c.fav) Color(0xFFF4B400) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { vm.deleteContact(c.handle) }) { Icon(Icons.Outlined.Delete, "حذف") }
+                }
+            }
+            if (vm.suggested.isNotEmpty()) {
+                item { Text("مقترحة من مراسلاتك", Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp) }
+                items(vm.suggested, key = { "s" + it.handle }) { c ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        UserAvatar(vm, c.handle, c.name)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) { Text(c.name.ifBlank { c.handle }); Text(c.address, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        TextButton(onClick = { vm.saveContact(c.handle, c.name, false, "أُضيفت جهة الاتصال") }) { Text("إضافة") }
+                    }
+                }
+            }
+        }
+    }
+    if (adding) {
+        var h by remember { mutableStateOf("") }
+        var n by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("إضافة جهة اتصال") },
+            text = {
+                Column(verticalArrangement = spacedBy(8.dp)) {
+                    OutlinedTextField(h, { h = it }, singleLine = true, label = { Text("اسم المستخدم أو العنوان") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    OutlinedTextField(n, { n = it }, singleLine = true, label = { Text("الاسم (اختياري)") })
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.saveContact(h.trim().lowercase().substringBefore('@'), n.trim(), false, "أُضيفت جهة الاتصال"); adding = false }) { Text("إضافة") } },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text("إلغاء") } }
+        )
     }
 }

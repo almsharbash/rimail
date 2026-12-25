@@ -35,6 +35,7 @@ sealed class Screen {
     object Compose : Screen()
     object Settings : Screen()
     object Profile : Screen()
+    object Contacts : Screen()
 }
 
 /** عملية يمكن التراجع عنها (تظهر في شريط أسفل الشاشة) */
@@ -75,6 +76,10 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     val labels = mutableStateListOf<Label>()
     val selected = mutableStateListOf<String>()
     var threadLabels by mutableStateOf<List<Long>>(emptyList())
+    val contacts = mutableStateListOf<Contact>()
+    val suggested = mutableStateListOf<Contact>()
+    val filters = mutableStateListOf<Filter>()
+    var linkPrompt by mutableStateOf<String?>(null)
     var undo by mutableStateOf<UndoOp?>(null)
 
     var themeMode by mutableStateOf(store.theme)
@@ -107,6 +112,8 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         selectFolder("inbox")
         loadLabels()
         loadProfile()
+        loadContacts()
+        loadFilters()
     }
 
     private fun domainOf(): String = session?.address?.substringAfter('@', "rimail") ?: "rimail"
@@ -153,7 +160,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         store.clear()
         session = null
         items.clear()
-        labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear()
+        labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear(); contacts.clear(); suggested.clear(); filters.clear()
         profile = null
         screen = Screen.Mail
         folder = "inbox"
@@ -732,6 +739,81 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 done()
             } catch (e: ApiException) { message = e.message }
         }
+    }
+
+    // ---------- الروابط ----------
+    fun openLink(raw: String) {
+        val r = raw.trim()
+        if (r.contains('@') && !r.startsWith("http", ignoreCase = true)) {
+            val dom = r.substringAfter('@').lowercase()
+            if (dom == domainOf()) composeTo(r) else message = "الإرسال إلى عناوين خارج Rimail غير مفعّل بعد"
+            return
+        }
+        linkPrompt = if (r.startsWith("www.", ignoreCase = true)) "https://$r" else r
+    }
+
+    fun composeTo(address: String) {
+        val d = Draft()
+        d.to = "$address, "
+        d.body = sigText()
+        draft = d; suggestions = emptyList(); screen = Screen.Compose
+    }
+
+    // ---------- جهات الاتصال ----------
+    fun loadContacts() {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val r = Api.call(s.base, "GET", "/api/contacts", null, s.token)
+                val a = r.optJSONArray("items") ?: JSONArray()
+                val b = r.optJSONArray("suggested") ?: JSONArray()
+                contacts.clear(); suggested.clear()
+                for (i in 0 until a.length()) a.getJSONObject(i).let { o -> contacts.add(Contact(o.optString("handle"), o.optString("name"), o.optBoolean("fav"), o.optString("address"))) }
+                for (i in 0 until b.length()) b.getJSONObject(i).let { o -> suggested.add(Contact(o.optString("handle"), o.optString("name"), false, o.optString("address"))) }
+            } catch (e: ApiException) { }
+        }
+    }
+
+    fun saveContact(handle: String, name: String, fav: Boolean, ok: String = "تم الحفظ") {
+        post("/api/contact", JSONObject().put("handle", handle).put("name", name).put("fav", fav)) { message = ok; loadContacts() }
+    }
+
+    fun deleteContact(handle: String) {
+        post("/api/contact", JSONObject().put("handle", handle).put("delete", true)) { loadContacts() }
+    }
+
+    // ---------- كتم المحادثة ----------
+    fun muteOpenThread() {
+        val t = (screen as? Screen.ThreadView)?.tid ?: return
+        screen = Screen.Mail
+        items.removeAll { x -> x.thread == t }
+        post("/api/mute", JSONObject().put("threads", JSONArray().put(t))) { loadCounts() }
+        undo = UndoOp("كُتمت المحادثة") {
+            post("/api/mute", JSONObject().put("threads", JSONArray().put(t)).put("on", false)) {
+                post("/api/mod", JSONObject().put("threads", JSONArray().put(t)).put("folder", "archive").put("action", "move").put("to", "inbox")) { refresh() }
+            }
+        }
+    }
+
+    // ---------- المرشّحات ----------
+    fun loadFilters() {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                val r = Api.call(s.base, "GET", "/api/filters", null, s.token)
+                val a = r.optJSONArray("items") ?: JSONArray()
+                filters.clear()
+                for (i in 0 until a.length()) a.getJSONObject(i).let { o -> filters.add(Filter(o.optLong("id"), o.optString("from"), o.optString("word"), o.optString("action"), o.optLong("label"))) }
+            } catch (e: ApiException) { }
+        }
+    }
+
+    fun addFilter(from: String, word: String, action: String, label: Long) {
+        post("/api/filter", JSONObject().put("from", from).put("word", word).put("action", action).put("label", label)) { message = "أُضيف المرشّح"; loadFilters() }
+    }
+
+    fun deleteFilter(id: Long) {
+        post("/api/filter/delete", JSONObject().put("id", id)) { loadFilters() }
     }
 
     // ---------- التفضيلات ----------
