@@ -670,6 +670,23 @@ fun BodyText(vm: MailVm, text: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
+    vm.attMenu?.let { a ->
+        AlertDialog(
+            onDismissRequest = { vm.attMenu = null },
+            title = { Text(a.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    Text(fmtSize(a.size), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { vm.attMenu = null; vm.attExternal(a, 0) }, Modifier.fillMaxWidth()) { Text("فتح الملف", Modifier.fillMaxWidth()) }
+                    TextButton(onClick = { vm.attMenu = null; onSaveAtt(a) }, Modifier.fillMaxWidth()) { Text("حفظ في Drive أو الجهاز", Modifier.fillMaxWidth()) }
+                    TextButton(onClick = { vm.attMenu = null; vm.attExternal(a, 1) }, Modifier.fillMaxWidth()) { Text("مشاركة…", Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.attMenu = null }) { Text("إلغاء") } }
+        )
+    }
     val msgs = vm.thread
     val tid = (vm.screen as? Screen.ThreadView)?.tid ?: ""
     val title = (vm.screen as? Screen.ThreadView)?.subject ?: ""
@@ -753,7 +770,7 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                         BodyText(vm, m.body)
                         m.atts.forEach { a ->
                             Spacer(Modifier.height(8.dp))
-                            AssistChip(onClick = { onSaveAtt(a) }, label = { Text(a.name + "  (" + fmtSize(a.size) + ")") },
+                            AssistChip(onClick = { vm.attMenu = a }, label = { Text(a.name + "  (" + fmtSize(a.size) + ")") },
                                 leadingIcon = { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)) })
                         }
                     }
@@ -988,7 +1005,7 @@ fun SettingsScreen(vm: MailVm) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.5.1", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.6.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }

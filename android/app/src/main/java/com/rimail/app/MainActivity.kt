@@ -1,7 +1,11 @@
 package com.rimail.app
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.activity.result.contract.ActivityResultContract
 import android.os.Bundle
 import android.view.WindowManager
 import com.google.firebase.FirebaseApp
@@ -108,7 +112,7 @@ fun Root(vm: MailVm) {
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addAttachment(uri) }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) vm.setAvatar(uri) }
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> if (uri != null) vm.saveAttachment(uri) }
+    val saver = rememberLauncherForActivityResult(CreateAnyDocument()) { uri -> if (uri != null) vm.saveAttachment(uri) }
 
     LaunchedEffect(vm.session != null) {
         if (vm.session != null) {
@@ -131,7 +135,7 @@ fun Root(vm: MailVm) {
                     is Screen.Mail -> MailScreen(vm)
                     is Screen.ThreadView -> {
                         BackHandler { vm.screen = Screen.Mail }
-                        ThreadScreen(vm) { a -> vm.pendingAtt = a; saver.launch(a.name) }
+                        ThreadScreen(vm) { a -> vm.pendingAtt = a; saver.launch(Pair(a.name, a.mime.ifBlank { "application/octet-stream" })) }
                     }
                     is Screen.Compose -> {
                         BackHandler { vm.closeCompose() }
@@ -154,4 +158,11 @@ fun Root(vm: MailVm) {
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
         }
     }
+}
+
+// حفظ بأي نوع ملف (صور، نصوص، PDF …) مع اسم ونوع الملف الأصلي؛ تظهر فيه Drive وكل مصادر التخزين
+class CreateAnyDocument : ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(input.second).putExtra(Intent.EXTRA_TITLE, input.first)
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? = if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
 }

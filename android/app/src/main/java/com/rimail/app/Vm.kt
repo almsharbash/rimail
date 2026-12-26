@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import java.io.File
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -112,6 +115,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     var googleSetup by mutableStateOf<GoogleSetup?>(null)
 
     var pendingAtt: Att? = null
+    var attMenu by mutableStateOf<Att?>(null)
     private var endReached = false
     private var loadingMore = false
 
@@ -1048,6 +1052,34 @@ class MailVm(app: Application) : AndroidViewModel(app) {
                 message = "تم حفظ الملف"
             } catch (e: Exception) {
                 message = "تعذّر حفظ الملف"
+            }
+        }
+    }
+
+    // mode: 0 = فتح، 1 = مشاركة (تظهر فيها "حفظ في Drive" وكل تطبيقات الجهاز)
+    fun attExternal(a: Att, mode: Int) {
+        val s = session ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val bytes = Api.download(s.base, s.token, a.id)
+                val dir = File(app.cacheDir, "att")
+                dir.mkdirs()
+                dir.listFiles()?.forEach { f -> if (System.currentTimeMillis() - f.lastModified() > 3600_000L) f.delete() }
+                val safe = a.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
+                val f = File(dir, safe)
+                f.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(app, app.packageName + ".files", f)
+                val mime = a.mime.ifBlank { "application/octet-stream" }
+                val intent = if (mode == 0) {
+                    Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                } else {
+                    Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri), "مشاركة / حفظ في Drive")
+                }
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { app.startActivity(intent) } catch (e: Exception) { message = "لا يوجد تطبيق يفتح هذا النوع من الملفات — استخدم حفظ أو مشاركة" }
+            } catch (e: Exception) {
+                message = "تعذّر تجهيز الملف"
             }
         }
     }
