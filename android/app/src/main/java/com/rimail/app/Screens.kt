@@ -939,6 +939,8 @@ fun SettingRow(title: String, sub: String? = null, onClick: (() -> Unit)? = null
 fun SettingsScreen(vm: MailVm) {
     var confirmDelete by remember { mutableStateOf(false) }
     var showPw by remember { mutableStateOf(false) }
+    var showApps by remember { mutableStateOf(false) }
+    if (showApps) RimailAppsDialog { showApps = false }
     var showVac by remember { mutableStateOf(false) }
     var showBlocked by remember { mutableStateOf(false) }
     var showLabels by remember { mutableStateOf(false) }
@@ -993,6 +995,7 @@ fun SettingsScreen(vm: MailVm) {
             SettingRow("المرشّحات التلقائية", "${vm.filters.size} مرشّح — تنظيم الرسائل الواردة تلقائياً", onClick = { showFilters = true })
             SettingRow("جهات الاتصال", "${vm.contacts.size} جهة", onClick = { vm.screen = Screen.Contacts })
             if (vm.isAdmin) SettingRow("لوحة المشرف", "البلاغات والمستخدمون والإحصائيات والإعلانات", onClick = { vm.screen = Screen.Admin })
+            SettingRow("تطبيقات Rimail", "اكتشف تطبيقاتنا الأخرى", onClick = { showApps = true })
             SettingRow("المرسلون المحظورون", "${p?.blocked?.size ?: 0}", onClick = { showBlocked = true })
             HorizontalDivider()
 
@@ -1019,7 +1022,7 @@ fun SettingsScreen(vm: MailVm) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.7.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.7.1", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }
