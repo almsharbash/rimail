@@ -804,7 +804,8 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
 // ---------- الإنشاء ----------
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
+fun ComposeScreen(vm: MailVm, onAttach: (Int) -> Unit) {
+    var attOpen by remember { mutableStateOf(false) }
     val d = vm.draft
     var showSchedule by remember { mutableStateOf(false) }
     var cMenu by remember { mutableStateOf(false) }
@@ -821,7 +822,13 @@ fun ComposeScreen(vm: MailVm, onAttach: () -> Unit) {
                 title = { Text("إنشاء") },
                 navigationIcon = { IconButton(onClick = { vm.closeCompose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع") } },
                 actions = {
-                    IconButton(onClick = onAttach) { Icon(Icons.Filled.AttachFile, "إرفاق") }
+                    Box {
+                        IconButton(onClick = { attOpen = true }) { Icon(Icons.Filled.AttachFile, "إرفاق") }
+                        DropdownMenu(expanded = attOpen, onDismissRequest = { attOpen = false }) {
+                            DropdownMenuItem(text = { Text("ملف من Google Drive أو الجهاز") }, onClick = { attOpen = false; onAttach(0) })
+                            DropdownMenuItem(text = { Text("صورة من المعرض") }, onClick = { attOpen = false; onAttach(1) })
+                        }
+                    }
                     IconButton(onClick = { vm.send() }) {
                         Icon(Icons.AutoMirrored.Filled.Send, "إرسال", tint = MaterialTheme.colorScheme.primary)
                     }

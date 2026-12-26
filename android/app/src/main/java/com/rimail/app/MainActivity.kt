@@ -110,7 +110,7 @@ fun Root(vm: MailVm) {
     BackHandler(enabled = vm.addingAccount && vm.session != null) { vm.addingAccount = false }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addAttachment(uri) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { vm.addAttachment(it) } }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) vm.setAvatar(uri) }
     val saver = rememberLauncherForActivityResult(CreateAnyDocument()) { uri -> if (uri != null) vm.saveAttachment(uri) }
 
@@ -139,7 +139,7 @@ fun Root(vm: MailVm) {
                     }
                     is Screen.Compose -> {
                         BackHandler { vm.closeCompose() }
-                        ComposeScreen(vm) { picker.launch(arrayOf("*/*")) }
+                        ComposeScreen(vm) { k -> picker.launch(if (k == 1) arrayOf("image/*") else arrayOf("*/*")) }
                     }
                     is Screen.Settings -> {
                         BackHandler { vm.screen = Screen.Mail }
