@@ -80,7 +80,7 @@ fun fmtDate(d: LocalDate) = "${dayName(d.dayOfWeek)} ${d.dayOfMonth} ${MONTHS[d.
 fun fmtClock(sec: Long): String {
     val t = Instant.ofEpochSecond(sec).atZone(ZONE)
     val h = t.hour % 12
-    return "${if (h == 0) 12 else h}:${"%02d".format(t.minute)} ${if (t.hour < 12) "ص" else "م"}"
+    return "${if (h == 0) 12 else h}:${String.format(java.util.Locale.ENGLISH, "%02d", t.minute)} ${if (t.hour < 12) "ص" else "م"}"
 }
 fun fmtRange(e: Ev, occ: Long): String {
     if (e.allDay) return "طوال اليوم"

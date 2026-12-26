@@ -999,6 +999,13 @@ fun SettingsScreen(vm: MailVm) {
             SettingRow("المرشّحات التلقائية", "${vm.filters.size} مرشّح — تنظيم الرسائل الواردة تلقائياً", onClick = { showFilters = true })
             SettingRow("جهات الاتصال", "${vm.contacts.size} جهة", onClick = { vm.screen = Screen.Contacts })
             if (vm.isAdmin) SettingRow("لوحة المشرف", "البلاغات والمستخدمون والإحصائيات والإعلانات", onClick = { vm.screen = Screen.Admin })
+            SettingRow("مشاركة Rimail مع أصدقائك", "أرسل رابط التثبيت عبر واتساب أو أي تطبيق", onClick = {
+                val i = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "جرّب Rimail \u2014 بريد سريع وآمن بالعربية \uD83D\uDCEC\nحمّل التطبيق من هنا:\nhttps://almsharbash.github.io/rimail/")
+                }
+                ctxS.startActivity(Intent.createChooser(i, "مشاركة Rimail").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            })
             SettingRow("تطبيقات Rimail", "اكتشف تطبيقاتنا الأخرى", onClick = { showApps = true })
             SettingRow("سياسة الخصوصية", null, onClick = { showPrivacy = true })
             SettingRow("حول Rimail", "النسخة والتواصل والمطوّر", onClick = { showAbout = true })
