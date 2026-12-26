@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "413473715275",
+    "project_id": "rim2026",
+    "storage_bucket": "rim2026.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:413473715275:android:0e063492e794b1c2f5c9ce",
+        "android_client_info": {
+          "package_name": "com.rimail.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "413473715275-6ojqp7daevi76vg8eh3v7hv2c9mqensi.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rimail.app",
+            "certificate_hash": "4aa4e30040c88d5f64cb7b90ef423accd4eba653"
+          }
+        },
+        {
+          "client_id": "413473715275-62e0regq3jtiq6ot3pc66fhl04ciifui.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBYtvrTPdlfMqh3U5824it1rUqeUy017fg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "413473715275-62e0regq3jtiq6ot3pc66fhl04ciifui.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
