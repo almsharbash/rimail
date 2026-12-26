@@ -1028,7 +1028,7 @@ fun SettingsScreen(vm: MailVm) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.7.4", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.8.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }

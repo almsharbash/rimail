@@ -19,12 +19,18 @@ jobs:
         run: |
           if [ -f rimail-src.zip ]; then
             rm -rf _src && mkdir _src && unzip -q rimail-src.zip -d _src
-            ROOT=$(dirname "$(find _src -name settings.gradle.kts | head -1)")
+            ROOT=$(dirname "$(grep -rl --include=settings.gradle.kts 'rootProject.name = "Rimail"' _src | head -1)")
+            CALF=$(grep -rl --include=settings.gradle.kts 'rootProject.name = "RimailCalendar"' _src | head -1)
+            CAL=""
+            if [ -n "$CALF" ]; then CAL=$(dirname "$CALF"); fi
           else
             ROOT=android
+            CAL=""
+            if [ -d calendar ]; then CAL=calendar; fi
           fi
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-          echo "Android project: $ROOT"
+          echo "CAL=$CAL" >> "$GITHUB_ENV"
+          echo "Rimail project: $ROOT / Calendar project: $CAL"
           ls "$ROOT"
 
       # إشعارات فورية (اختياري): ضع google-services.json في جذر المستودع
@@ -48,12 +54,22 @@ jobs:
         working-directory: ${{ env.ROOT }}
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Publish APK as a release (download it from your phone)
+      - name: Build Calendar APK
+        if: env.CAL != ''
+        working-directory: ${{ env.CAL }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Publish APKs as a release (download them from your phone)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp "$ROOT/app/build/outputs/apk/debug/app-debug.apk" Rimail.apk
+          FILES="Rimail.apk"
+          if [ -n "$CAL" ]; then
+            cp "$CAL/app/build/outputs/apk/debug/app-debug.apk" RimailCalendar.apk
+            FILES="$FILES RimailCalendar.apk"
+          fi
           gh release delete latest --cleanup-tag -y || true
-          gh release create latest Rimail.apk --prerelease \
+          gh release create latest $FILES --prerelease \
             --title "Rimail - أحدث نسخة" \
-            --notes "نزّل Rimail.apk وثبّته على هاتفك. آخر بناء: $(date -u +%F' '%R) UTC"
+            --notes "نزّل Rimail.apk (البريد) أو RimailCalendar.apk (التقويم) وثبّته على هاتفك. آخر بناء: $(date -u +%F' '%R) UTC"

@@ -25,6 +25,7 @@ data class RimailApp(val name: String, val desc: String, val url: String)
 
 /** أضف روابط تطبيقاتك هنا (سطر لكل تطبيق) */
 val RIMAIL_APPS: List<RimailApp> = listOf(
+    RimailApp("تقويم Rimail", "مواعيد وتذكيرات مع تقويم هجري وميلادي", "https://github.com/almsharbash/rimail/releases/download/latest/RimailCalendar.apk"),
     RimailApp("كلمات | Kalimat", "منصة عربية لمشاركة القصص والأفكار والحوار", "https://almsharbash.github.io/gogo1982/"),
     RimailApp("LMLM", "", "https://almsharbash.github.io/Lmlm/")
 )
