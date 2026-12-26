@@ -149,6 +149,10 @@ fun Root(vm: MailVm) {
                         BackHandler { vm.screen = Screen.Mail }
                         ContactsScreen(vm)
                     }
+                    is Screen.Admin -> {
+                        BackHandler { vm.screen = Screen.Settings }
+                        AdminScreen(vm)
+                    }
                     is Screen.Profile -> {
                         BackHandler { vm.screen = Screen.Settings }
                         ProfileScreen(vm) { avatarPicker.launch("image/*") }

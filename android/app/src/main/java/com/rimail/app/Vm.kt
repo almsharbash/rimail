@@ -42,6 +42,7 @@ sealed class Screen {
     object Settings : Screen()
     object Profile : Screen()
     object Contacts : Screen()
+    object Admin : Screen()
 }
 
 /** عملية يمكن التراجع عنها (تظهر في شريط أسفل الشاشة) */
@@ -116,6 +117,12 @@ class MailVm(app: Application) : AndroidViewModel(app) {
 
     var pendingAtt: Att? = null
     var attMenu by mutableStateOf<Att?>(null)
+
+    // ---------- الإدارة ----------
+    var isAdmin by mutableStateOf(false)
+    var adminStats by mutableStateOf<JSONObject?>(null)
+    var adminReports by mutableStateOf<List<JSONObject>>(emptyList())
+    var adminUsers by mutableStateOf<List<JSONObject>>(emptyList())
     private var endReached = false
     private var loadingMore = false
 
@@ -276,6 +283,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
         items.clear(); labels.clear(); selected.clear(); avatars.clear(); avatarTried.clear()
         contacts.clear(); suggested.clear(); filters.clear()
         profile = null; unread = emptyMap(); totals = emptyMap()
+        isAdmin = false; adminStats = null; adminReports = emptyList(); adminUsers = emptyList()
         screen = Screen.Mail
         folder = "inbox"
         query = ""
@@ -790,6 +798,7 @@ class MailVm(app: Application) : AndroidViewModel(app) {
     private fun applyProfile(r: JSONObject) {
         val p = parseProfile(r)
         profile = p
+        isAdmin = r.optBoolean("admin")
         val s = session
         if (s != null && p.name.isNotBlank() && p.name != s.name) {
             val ns = s.copy(name = p.name)
@@ -1083,4 +1092,49 @@ class MailVm(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---------- بلاغات وإدارة ----------
+    fun report(id: Long, reason: String, block: Boolean) {
+        val s = session ?: return
+        viewModelScope.launch {
+            try {
+                Api.call(s.base, "POST", "/api/report", JSONObject().put("id", id).put("reason", reason).put("block", block), s.token)
+                message = "شكراً، وصل بلاغك إلى الإدارة" + if (block) " وتم حظر المرسل" else ""
+                if (block) loadProfile()
+            } catch (e: ApiException) { message = e.message }
+        }
+    }
+
+    private fun adminGet(path: String, onOk: (JSONObject) -> Unit) {
+        val s = session ?: return
+        viewModelScope.launch {
+            try { onOk(Api.call(s.base, "GET", path, null, s.token)) } catch (e: ApiException) { message = e.message }
+        }
+    }
+    private fun adminPost(path: String, body: JSONObject, onOk: (JSONObject) -> Unit) {
+        val s = session ?: return
+        viewModelScope.launch {
+            try { onOk(Api.call(s.base, "POST", path, body, s.token)) } catch (e: ApiException) { message = e.message }
+        }
+    }
+    private fun List<JSONObject>.toObjs(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).map { a.getJSONObject(it) }
+
+    fun adminLoadStats() = adminGet("/api/admin/stats") { adminStats = it }
+    fun adminLoadReports(done: Boolean) = adminGet("/api/admin/reports?status=" + (if (done) "done" else "open")) { adminReports = emptyList<JSONObject>().toObjs(it.optJSONArray("items")) }
+    fun adminLoadUsers(q: String) = adminGet("/api/admin/users?q=" + URLEncoder.encode(q.trim(), "UTF-8")) { adminUsers = emptyList<JSONObject>().toObjs(it.optJSONArray("items")) }
+    fun adminReportAct(id: Long, action: String, note: String, done: Boolean) =
+        adminPost("/api/admin/report", JSONObject().put("id", id).put("action", action).put("note", note)) {
+            message = when (action) { "ban" -> "أُوقف الحساب"; "warn" -> "أُرسل التحذير"; else -> "أُغلق البلاغ" }
+            adminLoadReports(done); adminLoadStats()
+        }
+    fun adminUserAct(handle: String, action: String, reason: String, q: String) =
+        adminPost("/api/admin/user", JSONObject().put("handle", handle).put("action", action).put("reason", reason)) {
+            message = when (action) { "ban" -> "أُوقف الحساب"; "unban" -> "رُفع الإيقاف"; else -> "حُذف الحساب" }
+            adminLoadUsers(q); adminLoadStats()
+        }
+    fun adminBroadcast(subject: String, body: String, onDone: () -> Unit) =
+        adminPost("/api/admin/broadcast", JSONObject().put("subject", subject).put("body", body)) {
+            message = "أُرسل الإعلان إلى " + it.optInt("sentTo") + " مستخدم"
+            onDone()
+        }
 }

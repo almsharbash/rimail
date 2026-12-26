@@ -17,8 +17,8 @@ android {
         applicationId = "com.rimail.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
     }
 
     // مفتاح توقيع ثابت (مفتاح تجريبي عام) كي تُحدَّث النسخ فوق بعضها دون حذف التطبيق.

@@ -692,6 +692,11 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
     val title = (vm.screen as? Screen.ThreadView)?.subject ?: ""
     val starred = msgs.isNotEmpty() && msgs.all { it.starred }
     val me = vm.session?.handle ?: ""
+    var showReport by remember { mutableStateOf(false) }
+    if (showReport) {
+        val rm = msgs.lastOrNull { it.from != me && it.from != "rimail" }
+        if (rm != null) ReportDialog(vm, rm.id, if (rm.fromName.isNotBlank()) rm.fromName else rm.from) { showReport = false } else showReport = false
+    }
     var menu by remember { mutableStateOf(false) }
     var showLabels by remember { mutableStateOf(false) }
     var showSnooze by remember { mutableStateOf(false) }
@@ -719,7 +724,8 @@ fun ThreadScreen(vm: MailVm, onSaveAtt: (Att) -> Unit) {
                                 try { shareCtx.startActivity(Intent.createChooser(i, "مشاركة")) } catch (e: Exception) { }
                             })
                             DropdownMenuItem(text = { Text("كتم المحادثة") }, onClick = { menu = false; vm.muteOpenThread() })
-                            DropdownMenuItem(text = { Text("إبلاغ عن رسالة مزعجة") }, onClick = { menu = false; vm.threadAct("spam") })
+                            DropdownMenuItem(text = { Text("نقل إلى السبام") }, onClick = { menu = false; vm.threadAct("spam") })
+                            if (msgs.any { it.from != me && it.from != "rimail" }) DropdownMenuItem(text = { Text("إبلاغ للإدارة…") }, onClick = { menu = false; showReport = true })
                             val other = msgs.firstOrNull { it.from != me }
                             if (other != null && other.from != "rimail" && vm.contacts.none { it.handle == other.from }) DropdownMenuItem(text = { Text("إضافة إلى جهات الاتصال") },
                                 onClick = { menu = false; vm.saveContact(other.from, other.fromName, false, "أُضيف إلى جهات الاتصال") })
@@ -986,6 +992,7 @@ fun SettingsScreen(vm: MailVm) {
             SettingRow("التصنيفات", "${vm.labels.size} تصنيف", onClick = { showLabels = true })
             SettingRow("المرشّحات التلقائية", "${vm.filters.size} مرشّح — تنظيم الرسائل الواردة تلقائياً", onClick = { showFilters = true })
             SettingRow("جهات الاتصال", "${vm.contacts.size} جهة", onClick = { vm.screen = Screen.Contacts })
+            if (vm.isAdmin) SettingRow("لوحة المشرف", "البلاغات والمستخدمون والإحصائيات والإعلانات", onClick = { vm.screen = Screen.Admin })
             SettingRow("المرسلون المحظورون", "${p?.blocked?.size ?: 0}", onClick = { showBlocked = true })
             HorizontalDivider()
 
@@ -1012,7 +1019,7 @@ fun SettingsScreen(vm: MailVm) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { vm.logout() }, Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) { Text("حذف الحساب نهائياً", color = MaterialTheme.colorScheme.error) }
-            Text("Rimail 0.6.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Rimail 0.7.0", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (showLabels) ManageLabelsDialog(vm) { showLabels = false }
