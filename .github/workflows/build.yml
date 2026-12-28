@@ -1,0 +1,73 @@
+name: Build Rimeil APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate sources
+        run: |
+          if [ -f rimail-src.zip ]; then
+            rm -rf _src && mkdir _src && unzip -q rimail-src.zip -d _src
+            ROOT=$(dirname "$(grep -rl --include=settings.gradle.kts 'rootProject.name = "Rimail"' _src | head -1)")
+            CALF=$(grep -rl --include=settings.gradle.kts 'rootProject.name = "RimailCalendar"' _src | head -1)
+            CAL=""
+            if [ -n "$CALF" ]; then CAL=$(dirname "$CALF"); fi
+          else
+            ROOT=android
+            CAL=""
+            if [ -d calendar ]; then CAL=calendar; fi
+          fi
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "CAL=$CAL" >> "$GITHUB_ENV"
+          echo "Rimail project: $ROOT / Calendar project: $CAL"
+          ls "$ROOT"
+
+      - name: Add google-services.json if provided
+        run: |
+          if [ -f google-services.json ]; then cp google-services.json "$ROOT/app/google-services.json"; echo "FCM enabled"; fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Accept SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build debug APK
+        working-directory: ${{ env.ROOT }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Build Calendar APK
+        if: env.CAL != ''
+        working-directory: ${{ env.CAL }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Publish APKs as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$ROOT/app/build/outputs/apk/debug/app-debug.apk" Rimeil.apk
+          FILES="Rimeil.apk"
+          if [ -n "$CAL" ]; then
+            cp "$CAL/app/build/outputs/apk/debug/app-debug.apk" RimeilCalendar.apk
+            FILES="$FILES RimeilCalendar.apk"
+          fi
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest $FILES --prerelease \
+            --title "Rimeil" \
+            --notes "Rimeil.apk (mail) and RimeilCalendar.apk (calendar). Built: $(date -u +%F' '%R) UTC"
